@@ -6,9 +6,12 @@
   const previews = JSON.parse(data.textContent);
   const projects = JSON.parse(document.querySelector('#project-data').textContent);
   const fine = matchMedia('(hover: hover) and (pointer: fine)');
-  const controllers = [];
+  const scheduleFrame = window.tarixV6Motion?.scheduleFrame ?? requestAnimationFrame.bind(window);
+  const cancelFrame = window.tarixV6Motion?.cancelFrame ?? cancelAnimationFrame.bind(window);
   const retained = new Map();
   let active = null;
+  let geometry = 0;
+  const invalidate = () => { geometry++; };
   const time = seconds => {
     const whole = Math.floor(seconds);
     return String(Math.floor(whole / 60)).padStart(2, '0') + ':' + String(whole % 60).padStart(2, '0');
@@ -17,11 +20,14 @@
 
   function hide(state) {
     if (!state) return;
-    if (state.frame) cancelAnimationFrame(state.frame);
+    if (state.frame) cancelFrame(state.frame);
     state.frame = 0;
     state.link.classList.remove('is-scrubbing');
     state.surface.hidden = true;
-    if (state.oldTime) state.oldTime.textContent = state.oldTimeText;
+    if (state.oldTime && state.visible) state.oldTime.textContent = state.oldTimeText;
+    state.visible = false;
+    state.cursorX = null;
+    state.rect = null;
     if (active === state) active = null;
   }
   function retain(state) {
@@ -41,6 +47,14 @@
     state.frame = 0;
     if (active !== state || !state.ready || !canPreview()) return;
     const meta = state.meta;
+    if (state.cursorX !== null) {
+      if (!state.rect || state.geometry !== geometry) {
+        state.rect = state.link.getBoundingClientRect();
+        state.geometry = geometry;
+      }
+      if (!state.rect.width) { hide(state); return; }
+      state.fraction = Math.max(0, Math.min(1, (state.cursorX - state.rect.left) / state.rect.width));
+    }
     const index = Math.round(state.fraction * (meta.frameCount - 1));
     const column = index % meta.columns;
     const row = Math.floor(index / meta.columns);
@@ -48,18 +62,27 @@
       state.surface.style.backgroundPosition = `${column * 100 / (meta.columns - 1)}% ${row * 100 / (meta.rows - 1)}%`;
       state.surface.dataset.previewFrame = String(index);
       state.index = index;
+      state.input.value = String(index);
+      const stamp = time(meta.times[index]);
+      state.output.textContent = stamp;
+      state.input.setAttribute('aria-valuetext', `${stamp} of ${time(meta.duration)}`);
     }
-    state.input.value = String(index);
-    const stamp = time(meta.times[index]);
-    state.output.textContent = stamp;
-    state.input.setAttribute('aria-valuetext', `${stamp} of ${time(meta.duration)}`);
-    if (state.oldTime) state.oldTime.textContent = `${stamp} / ${time(meta.duration)}`;
-    state.progress.style.transform = `scaleX(${state.fraction})`;
-    state.surface.hidden = false;
-    state.link.classList.add('is-scrubbing');
+    if (state.oldTime && (!state.visible || state.stampIndex !== index)) {
+      state.oldTime.textContent = `${time(meta.times[index])} / ${time(meta.duration)}`;
+      state.stampIndex = index;
+    }
+    if (state.lastFraction !== state.fraction) {
+      state.progress.style.transform = `scaleX(${state.fraction})`;
+      state.lastFraction = state.fraction;
+    }
+    if (!state.visible) {
+      state.surface.hidden = false;
+      state.link.classList.add('is-scrubbing');
+      state.visible = true;
+    }
   }
   function schedule(state) {
-    if (!state.frame) state.frame = requestAnimationFrame(() => paint(state));
+    if (!state.frame) state.frame = scheduleFrame(() => paint(state));
   }
   async function load(state) {
     if (state.ready) { retain(state); schedule(state); return; }
@@ -83,12 +106,15 @@
       state.loading = false;
     }
   }
-  function activate(state, fraction) {
+  function activate(state, fraction, cursorX = null) {
     if (!canPreview()) return;
-    if (active !== state) hide(active);
-    active = state;
+    if (active !== state) {
+      hide(active);
+      active = state;
+      load(state);
+    }
     state.fraction = Math.max(0, Math.min(1, fraction));
-    load(state);
+    state.cursorX = cursorX;
     schedule(state);
   }
 
@@ -132,9 +158,9 @@
     card.append(control);
     card.dataset.scrubPreview = key;
     const oldTime = link.querySelector('.project-timecode > span');
-    const state = { key, card, link, surface, meta, input, output, progress, oldTime, oldTimeText: oldTime?.textContent, fraction: 0, index: -1, frame: 0, ready: false, loading: false };
-    controllers.push(state);
+    const state = { card, link, surface, meta, input, output, progress, oldTime, oldTimeText: oldTime?.textContent, fraction: 0, index: -1, frame: 0, ready: false, loading: false, cursorX: null, rect: null, visible: false };
     function measure() {
+      state.rect = null;
       if (!link.clientWidth || !link.clientHeight) return;
       card.style.setProperty('--preview-width', link.offsetWidth + 'px');
       card.style.setProperty('--preview-height', link.offsetHeight + 'px');
@@ -144,13 +170,13 @@
     measure();
     const point = event => {
       if (!fine.matches || event.pointerType !== 'mouse') return;
-      const box = link.getBoundingClientRect();
-      activate(state, (event.clientX - box.left) / box.width);
+      activate(state, 0, event.clientX);
     };
     link.addEventListener('pointerenter', point, { passive: true });
     link.addEventListener('pointermove', point, { passive: true });
     link.addEventListener('pointerleave', () => {
       if (document.activeElement !== input) hide(state);
+      else state.cursorX = null;
     });
     link.addEventListener('click', () => hide(state));
     input.addEventListener('focus', () => activate(state, Number(input.value) / (meta.frameCount - 1)));
@@ -162,8 +188,11 @@
     }).observe(link);
   }
   document.addEventListener('portfolio:layout', () => {
+    invalidate();
     if (active?.card.hidden) hide(active);
   });
+  window.addEventListener('scroll', invalidate, { passive: true });
+  window.addEventListener('resize', invalidate, { passive: true });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) hide(active);
   });

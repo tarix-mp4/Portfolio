@@ -20,6 +20,7 @@
     if(!fallback||!motion.canMove())return;
     const ease=1-Math.exp(-Math.min(42,now-posterLast||16.7)*.01);posterLast=now;
     posterX+=(posterTX-posterX)*ease;posterY+=(posterTY-posterY)*ease;
+    motion.paintStudioAir(posterX,posterY);
     hero.style.setProperty('--studio-x',`${(40+posterX*18).toFixed(2)}%`);
     hero.style.setProperty('--studio-y',`${(35+posterY*16).toFixed(2)}%`);
     hero.style.setProperty('--rim-x',`${(77-posterX*10).toFixed(2)}%`);
@@ -314,7 +315,7 @@
     let cue=null;
     if(target.id==='blender-prop')cue='spin';else if(target.id==='ae-prop')cue='interface';
     else if(target.classList.contains('js-video'))cue=target.dataset.project==='showreel'?'monitor':'ui';
-    else if(target.matches('[data-filter],#view-toggle,#motion-toggle,.menu-toggle,.button,.text-link'))cue='ui';
+    else if(target.matches('[data-filter],[data-studio-gel],#view-toggle,#motion-toggle,.menu-toggle,.button,.text-link'))cue='ui';
     if(cue)window.tarixSound?.play(cue);
   });
   function sync(){

@@ -1,0 +1,206 @@
+/* Phase 1 / Studio light and contact finish. V7 layout and image sources are intact. */
+.hero-art {
+  --gel-ink: #edc789;
+  --gel-reflection: #ffdc9d4d;
+}
+.hero-art[data-grade=violet] {
+  --gel-ink: #d5bbff;
+  --gel-reflection: #bd76fb90;
+}
+.hero-art[data-grade=ember] {
+  --gel-ink: #ffbd9d;
+  --gel-reflection: #ff6e5495;
+}
+.hero-art .studio-light-plane {
+  inset: -10% -10% -12%;
+  background:
+    radial-gradient(ellipse 33% 44% at 45% 34%, #e4b56e43, #70502c20 52%, transparent 100%),
+    radial-gradient(ellipse 46% 57% at 54% 68%, #22162e66, transparent 80%);
+  mask-image: radial-gradient(ellipse at 52% 49%, #000 39%, #0008 65%, transparent 89%);
+  -webkit-mask-image: radial-gradient(ellipse at 52% 49%, #000 39%, #0008 65%, transparent 89%);
+}
+.studio-light-plane::before, .studio-light-plane::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  transition: opacity .76s cubic-bezier(.32,.05,.25,1);
+}
+.studio-light-plane::before {
+  opacity: .52;
+  background:
+    radial-gradient(ellipse 38% 54% at 69% 40%, #7848bc92, #532f733d 55%, transparent 100%),
+    radial-gradient(ellipse 31% 36% at 53% 71%, #c778f14b, transparent 94%);
+}
+.studio-light-plane::after {
+  opacity: .30;
+  background:
+    radial-gradient(ellipse 50% 49% at 65% 57%, #c240528f, transparent 94%),
+    radial-gradient(ellipse 30% 48% at 38% 64%, #eb853c80, transparent 100%);
+}
+.hero-art[data-grade=violet] .studio-light-plane::before,
+.hero-art[data-grade=ember] .studio-light-plane::after { opacity: 1; }
+.hero-art[data-grade=violet] .studio-light-plane::after,
+.hero-art[data-grade=ember] .studio-light-plane::before { opacity: .12; }
+/* Apply color to reflected light on the original fallback, not to the poster itself. */
+.hero-art.is-poster-lighting .sculpture-fallback::after {
+  background:radial-gradient(ellipse 38% 56% at var(--rim-x,77%) 49%,var(--gel-reflection),transparent 90%),
+    radial-gradient(ellipse 46% 38% at var(--studio-x,40%) var(--studio-y,35%),#ffe2a17a,transparent 98%);
+}
+.stage-gate {
+  position: absolute;
+  inset: 9% 5% 15% 12%;
+  pointer-events: none;
+  z-index: 1;
+  color: var(--gel-ink);
+  opacity: .56;
+  transition: color .65s ease;
+  background:
+    linear-gradient(currentColor,currentColor) top left / 22px 1px,
+    linear-gradient(currentColor,currentColor) top left / 1px 12px,
+    linear-gradient(currentColor,currentColor) bottom right / 22px 1px,
+    linear-gradient(currentColor,currentColor) bottom right / 1px 12px;
+  background-repeat: no-repeat;
+}
+html.motion-ready .stage-gate { animation: open-gate 1.38s .16s cubic-bezier(.2,.7,.22,1) both; }
+@keyframes open-gate {
+  from { opacity: 0; transform: scale(.91, .82); }
+  68% { opacity: .8; }
+  to { opacity: .56; transform: none; }
+}
+.hero-intro::before {
+  content: "";
+  display: inline-block;
+  width: 1.75em;
+  height: 1px;
+  margin-inline-end: .7em;
+  vertical-align: .27em;
+  background: linear-gradient(90deg,#c89268,#dfc18b);
+  transform-origin: left;
+}
+html.motion-ready .hero-intro::before { animation: open-rule .78s .28s cubic-bezier(.2,.72,.22,1) both; }
+@keyframes open-rule { from { transform: scaleX(0); opacity: 0; } }
+.studio-grade {
+  position: absolute;
+  z-index: 8;
+  inset-inline-start: 12%;
+  bottom: 12.8%;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #f0e2c9;
+  width: max-content;
+}
+.studio-grade-label, .studio-grade button {
+  font: 500 clamp(9px, .63vw, 12px)/1 ui-monospace, 'Courier New', monospace;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.studio-grade-label { margin-inline-end: 6px; color: #bdb19b; }
+.studio-grade button {
+  min-height: 34px;
+  padding: 0 .7em;
+  border: 1px solid #ead4ad30;
+  background: #140f20e8;
+  color: inherit;
+  cursor: pointer;
+  transition: color .24s ease, border-color .28s ease, background-color .28s ease, transform .28s var(--ease);
+}
+.studio-grade button::before {
+  content: "";
+  display: inline-block;
+  width: .48em;
+  aspect-ratio: 1;
+  margin-inline-end: .4em;
+  vertical-align: .12em;
+  border-radius: 50%;
+  background: var(--dot,#edc789);
+}
+.studio-grade [data-studio-gel=violet] { --dot:#bb8cec; }
+.studio-grade [data-studio-gel=ember] { --dot:#f59773; }
+.studio-grade button:is(:hover,:focus-visible,[aria-pressed=true]) { border-color: var(--dot,#edc789); color:#fff8ec; background:#2b1c35; }
+.studio-grade button:focus-visible { outline:2px solid #f3e4c3; outline-offset:2px; }
+.studio-grade button:active { transform: translateY(2px); }
+@media (max-width:820px) {
+  .studio-grade { inset-inline-start: 9%; bottom: 14%; }
+  .studio-grade-label { display: none; }
+  .studio-grade button { min-height: 36px; }
+  .stage-gate { inset: 7% 6% 18%; }
+}
+@media (max-width:400px) {
+  .hero-intro::before { width: .85em; margin-inline-end: .45em; }
+}
+
+/* The gradient and narrow glint are prepainted layers. Only opacity and
+   transform move; there is no per-frame gradient interpolation or filter. */
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) {
+  overflow: hidden;
+  --brand-fade: .7s;
+  --brand-ease: cubic-bezier(.37,.08,.23,1);
+}
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::before {
+  inset: -13%;
+  transform: translate3d(-4%,4%,0) scale(.95) rotate(-5deg);
+  transition: opacity var(--brand-fade) var(--brand-ease), transform .95s var(--brand-ease);
+}
+.contact-card--instagram::before {
+  background:
+    linear-gradient(0deg,#1a102fc0 0%,#1a103b72 31%,transparent 71%),
+    radial-gradient(ellipse 64% 58% at 93% 22%,#ffd273 0%,#fa8d4d 27%,#de3c6575 57%,transparent 92%),
+    radial-gradient(ellipse 67% 60% at 86% 65%,#f14f89 4%,#d8188e 35%,transparent 92%),
+    radial-gradient(ellipse 67% 63% at 6% 4%,#484fe6 0%,#5b2eb7 49%,transparent 95%),
+    linear-gradient(136deg,#42318d 9%,#6c2596 38%,#b62272 74%,#e55a4a);
+}
+.contact-card--whatsapp::before {
+  background:
+    linear-gradient(0deg,#082821bb 1%,#07372b5c 39%,transparent 76%),
+    radial-gradient(ellipse 93% 84% at 92% 14%,#60e589 0%,#27bd71 26%,transparent 76%),
+    linear-gradient(132deg,#075544 6%,#087448 69%,#138f63);
+}
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::after {
+  content:"";
+  position:absolute;
+  z-index:0;
+  inset:-18%;
+  pointer-events:none;
+  background:linear-gradient(117deg,transparent 25%,#fff2dc00 36%,#fff2dc37 51%,#fff2dc00 65%,transparent 72%);
+  opacity:0;
+  transform:translate3d(-31%,9%,0);
+  transition:opacity .72s ease, transform 1s var(--brand-ease);
+}
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp):is(:focus-visible,:active,.is-pressed)::before { transform:translate3d(4%,-3%,0) scale(1.05) rotate(3deg); }
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp):is(:focus-visible,:active,.is-pressed)::after { opacity:.54; transform:translate3d(19%,-6%,0); }
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-icon svg { transition:transform .56s var(--brand-ease); }
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp):is(:focus-visible,:active,.is-pressed) .contact-card-icon svg { transform:translateY(-3px) rotate(-5deg); }
+@media (hover:hover) {
+  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp):hover::before { transform:translate3d(4%,-3%,0) scale(1.05) rotate(3deg); }
+  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp):hover::after { opacity:.54; transform:translate3d(19%,-6%,0); }
+  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp):hover .contact-card-icon svg { transform:translateY(-3px) rotate(-5deg); }
+}
+/* Stop very bright areas from colliding with the compact white top labels. */
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-top { text-shadow:0 1px 3px #130924; }
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-top > span:last-child { background:#160f235e; }
+html.motion-paused .stage-gate, html.motion-paused .hero-intro::before { animation:none; }
+html.motion-paused .studio-light-plane::before, html.motion-paused .studio-light-plane::after,
+html.motion-paused .stage-gate, html.motion-paused .studio-grade button,
+html.motion-paused .contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::after,
+html.motion-paused .contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-icon svg { transition:none; }
+@media (prefers-reduced-motion:reduce) {
+  .stage-gate,.hero-intro::before { animation:none!important; }
+  .studio-light-plane::before,.studio-light-plane::after,.stage-gate,.studio-grade button,
+  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::after,
+  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-icon svg { transition:none; }
+}
+@media (forced-colors:active) {
+  .studio-light-plane,.stage-gate,
+  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::after { display:none; }
+  .studio-grade button[aria-pressed=true] { border-color:Highlight; }
+}
+
+/* Only the isolated review builder includes this link to its source revision. */
+.preview-build {
+  background:#10111b;
+  color:#d0c2af;
+  padding:12px clamp(18px,5vw,80px);
+  font:400 11px/1.4 ui-monospace,'Courier New',monospace;
+}
+.preview-build a { color:#f1d398; text-underline-offset:3px; }

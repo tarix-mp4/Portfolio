@@ -3,6 +3,11 @@
   'use strict';
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  // Effects may ask for the same rounded value on many successive frames.
+  // Skip identical writes once they reach their target.
+  function setStyle(element, name, value) {
+    if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+  }
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   let manuallyPaused = false;
   try { manuallyPaused = sessionStorage.getItem('tarix-motion-paused') === '1'; } catch (_) {}
@@ -276,7 +281,7 @@
   });
 
   // Explicit touch/pen feedback; native link activation and scrolling stay intact.
-  $$('.contact-card--whatsapp, .contact-card--instagram').forEach(card => {
+  $$('.contact-card').forEach(card => {
     const clearPress = () => card.classList.remove('is-pressed');
     card.addEventListener('pointerdown', event => {
       if (event.button === 0 && (event.pointerType === 'touch' || event.pointerType === 'pen')) card.classList.add('is-pressed');
@@ -488,6 +493,27 @@
   // replace, the gold model. Rotation and translation are explicit functions
   // of actual native scroll position; there is no virtual scroll engine.
   const stageMotion = { orbit: 0 };
+  const studio = $('#hero-art');
+  const bounceLight = $('.studio-light-plane', studio);
+  const studioGels = Object.freeze({ gold: [0, 0, 0], violet: [.21, .07, .46], ember: [.46, .13, .06] });
+  let studioGel = studioGels.gold;
+  const gelButtons = $$('[data-studio-gel]', studio);
+  let airX = 0, airY = 0;
+  function paintStudioAir(x, y) {
+    const a = Math.round(x * 37), b = Math.round(y * 25);
+    if (a === airX && b === airY) return;
+    airX = a; airY = b;
+    bounceLight.style.transform = `translate3d(${a}px,${b}px,0)`;
+  }
+  gelButtons.forEach(button => button.addEventListener('click', () => {
+    const gel = button.dataset.studioGel;
+    if (!studioGels[gel] || studio.dataset.grade === gel) return;
+    studioGel = studioGels[gel];
+    studio.dataset.grade = gel;
+    gelButtons.forEach(option => option.setAttribute('aria-pressed', String(button === option)));
+    document.dispatchEvent(new Event('portfolio:studio-grade'));
+  }));
+  motionListeners.add(() => { if (!canMove()) paintStudioAir(0, 0); });
   (() => {
     const scene = $('#hero-art');
     const hero = $('#top');
@@ -638,14 +664,20 @@
     const cursor = $('#studio-cursor'), point = $('#cursor-point'), label = $('#cursor-label');
     const mouseAvailable = window.matchMedia('(any-hover: hover) and (any-pointer: fine)');
     let active = false, raf = 0, last = 0, x = 0, y = 0, tx = 0, ty = 0;
+    let target = null, paintedTarget = null, recheck = false, moved = false;
+    let nativeTarget = null, useNative = false;
+    const nativeControls = 'iframe, dialog, input, textarea, select, [contenteditable="true"]';
     const debug = { active: false, running: false, frames: 0 };
     Object.defineProperty(window, '__tarixCursor', { value: debug, configurable: true });
     function hide() {
+      if (!active && !raf) return;
       active = false; debug.active = debug.running = false;
       root.classList.remove('cursor-active');
       cursor.classList.remove('is-down');
       if (raf) cancelFrame(raf);
       raf = 0;
+      target = paintedTarget = nativeTarget = null;
+      recheck = moved = false;
     }
     function paint() {
       cursor.style.transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
@@ -653,37 +685,56 @@
     function tick(now) {
       raf = 0;
       if (!active || !canMove()) { hide(); return; }
+      if (recheck) {
+        target = document.elementFromPoint(tx, ty);
+        recheck = false;
+        if (!target || target.closest(nativeControls)) { hide(); return; }
+        context(target);
+      } else if (target !== paintedTarget) context(target);
+      if (moved) {
+        point.style.transform = `translate3d(${tx}px,${ty}px,0)`;
+        moved = false;
+      }
       const dt = Math.min(42, now - last || 16.7); last = now;
       const ease = 1 - Math.exp(-dt * .024);
       x += (tx - x) * ease; y += (ty - y) * ease;
-      paint(); debug.frames++;
-      if (Math.abs(tx - x) + Math.abs(ty - y) > .1) {
+      const easing = Math.abs(tx - x) + Math.abs(ty - y) > .1;
+      if (easing) {
         raf = scheduleFrame(tick); debug.running = true;
-      } else { x = tx; y = ty; paint(); debug.running = false; }
+      } else { x = tx; y = ty; debug.running = false; }
+      paint(); debug.frames++;
     }
     function context(target) {
       if (!(target instanceof Element)) return;
+      paintedTarget = target;
       root.classList.toggle('cursor-dark', !!target.closest('.hero, .contact, .discipline-band, .showreel-banner, .project-visual, .site-header:not(.is-scrolled)'));
       const item = target.closest('a, button, [data-cursor]');
       const valid = item && !item.disabled;
       const text = valid ? (item.dataset.cursor || '') : '';
       cursor.classList.toggle('is-hot', !!valid);
       cursor.classList.toggle('has-label', !!text);
-      label.textContent = text;
+      if (label.textContent !== text) label.textContent = text;
+    }
+    function wake() {
+      if (!raf) { last = performance.now(); raf = scheduleFrame(tick); debug.running = true; }
     }
     document.addEventListener('pointermove', event => {
       if (event.pointerType !== 'mouse' || !mouseAvailable.matches || !canMove()) { hide(); return; }
-      const target = event.target;
-      if (target instanceof Element && target.closest('iframe, dialog, input, textarea, select, [contenteditable="true"]')) { hide(); return; }
-      tx = event.clientX; ty = event.clientY;
-      point.style.transform = `translate3d(${tx}px,${ty}px,0)`;
+      target = event.target;
+      if (target !== nativeTarget) {
+        nativeTarget = target;
+        useNative = target instanceof Element && !!target.closest(nativeControls);
+      }
+      if (useNative) { hide(); return; }
+      tx = event.clientX; ty = event.clientY; moved = true;
       if (!active) {
         x = tx; y = ty; paint();
+        point.style.transform = `translate3d(${tx}px,${ty}px,0)`;
+        moved = false;
         active = true; debug.active = true;
         root.classList.add('cursor-active');
       }
-      context(target);
-      if (!raf) { last = performance.now(); raf = scheduleFrame(tick); debug.running = true; }
+      wake();
     }, { passive: true });
     document.addEventListener('pointerdown', event => {
       if (event.pointerType !== 'mouse') { hide(); return; }
@@ -695,7 +746,9 @@
     window.addEventListener('blur', hide);
     window.addEventListener('pagehide', hide);
     document.addEventListener('keydown', event => { if (event.key === 'Tab') hide(); });
-    window.addEventListener('scroll', () => { if (active) context(document.elementFromPoint(tx, ty)); }, { passive: true });
+    function refreshHit() { if (active) { recheck = true; wake(); } }
+    window.addEventListener('scroll', refreshHit, { passive: true });
+    document.addEventListener('portfolio:layout', refreshHit);
     mouseAvailable.addEventListener('change', hide);
     motionListeners.add(() => { if (!canMove()) hide(); });
   })();
@@ -724,6 +777,8 @@
     let reelX = 0, reelY = 0, targetReelX = 0, targetReelY = 0, reelBounds = null;
     let scrollY = window.scrollY, suspended = false, lastCounter = -1;
     const tiltStates = $$('[data-tilt]').map(element => ({ element, rect: null, x: 0, y: 0, tx: 0, ty: 0 }));
+    const movingTilts = new Set();
+    let lastArchiveProgress = -1, lastTitleReveal = -1, lastWrapProgress = -1;
     const debug = { active: false, frames: 0, archiveProgress: 0, wrapProgress: 0, titleReveal: 1 };
     Object.defineProperty(window,'__tarixCinematic',{value:debug});
     const clamp = value => Math.max(0,Math.min(1,value));
@@ -738,7 +793,7 @@
       if (!canMove()) pose(0,true);
     }
     function settling() {
-      return tiltStates.some(state => Math.abs(state.tx-state.x)+Math.abs(state.ty-state.y)>.04);
+      return movingTilts.size > 0;
     }
     function running() { return canMove() && !suspended && (visibility.reel || visibility.archive || visibility.wrap || settling()); }
     function pose(dt,still=false) {
@@ -749,11 +804,12 @@
       const reveal = still ? 1 : clamp((scrollY + bounds.vh*.78 - bounds.wrapTop) / (bounds.vh*.72));
       if (visibility.reel || still) {
         reelX += (targetReelX-reelX)*ease; reelY += (targetReelY-reelY)*ease;
-        reel.style.setProperty('--reel-rx',`${still ? 0 : reelX.toFixed(2)}deg`);
-        reel.style.setProperty('--reel-ry',`${still ? 0 : reelY.toFixed(2)}deg`);
-        reel.style.setProperty('--reel-float',`${still ? 0 : (Math.sin(t*.8)*5).toFixed(2)}px`);
+        setStyle(reel,'--reel-rx',`${still ? 0 : reelX.toFixed(2)}deg`);
+        setStyle(reel,'--reel-ry',`${still ? 0 : reelY.toFixed(2)}deg`);
+        setStyle(reel,'--reel-float',`${still ? 0 : (Math.sin(t*.8)*5).toFixed(2)}px`);
       }
-      if (visibility.archive || still) {
+      if ((visibility.archive || still) && archiveProgress !== lastArchiveProgress) {
+        lastArchiveProgress = archiveProgress;
         strips[0].style.transform = `translate3d(0,${(archiveProgress*-180).toFixed(1)}px,0) rotate(${(-19+archiveProgress*7).toFixed(2)}deg)`;
         strips[1].style.transform = `translate3d(0,${(archiveProgress*220).toFixed(1)}px,0) rotate(${(14-archiveProgress*6).toFixed(2)}deg)`;
         aperture.style.transform = `rotate(${(archiveProgress*105).toFixed(1)}deg)`;
@@ -778,19 +834,32 @@
         prop.rig.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${(prop.rz+p*prop.scroll).toFixed(2)}deg)`;
       });
       if (visibility.wrap || still) {
-        titleLines.forEach((line,i) => {
-          const r = clamp((reveal-i*.15)/.65);
-          line.style.transform = `translate3d(0,${((1-r)*104).toFixed(2)}%,0)`;
-          line.style.opacity = (.25+.75*r).toFixed(3);
-        });
-        clapperBar.style.transform = `translateZ(9px) rotateZ(${(-22+wrapProgress*18).toFixed(2)}deg)`;
+        if (reveal !== lastTitleReveal) {
+          lastTitleReveal = reveal;
+          titleLines.forEach((line,i) => {
+            const r = clamp((reveal-i*.15)/.65);
+            line.style.transform = `translate3d(0,${((1-r)*104).toFixed(2)}%,0)`;
+            line.style.opacity = (.25+.75*r).toFixed(3);
+          });
+        }
+        if (wrapProgress !== lastWrapProgress) {
+          lastWrapProgress = wrapProgress;
+          clapperBar.style.transform = `translateZ(9px) rotateZ(${(-22+wrapProgress*18).toFixed(2)}deg)`;
+        }
       }
-      tiltStates.forEach(state => {
-        if (still) { state.tx = state.ty = 0; }
+      movingTilts.forEach(state => {
+        if (still) { state.tx = state.ty = 0; state.light = null; }
         state.x += (state.tx-state.x)*ease; state.y += (state.ty-state.y)*ease;
-        if (Math.abs(state.x)+Math.abs(state.y)+Math.abs(state.tx)+Math.abs(state.ty)<.015) state.x=state.y=0;
-        state.element.style.setProperty('--tilt-x',`${state.x.toFixed(2)}deg`);
-        state.element.style.setProperty('--tilt-y',`${state.y.toFixed(2)}deg`);
+        if (Math.abs(state.tx-state.x)+Math.abs(state.ty-state.y)<.015) {
+          state.x=state.tx; state.y=state.ty; movingTilts.delete(state);
+        }
+        if (state.light) {
+          setStyle(state.element,'--light-x',`${(state.light.x*100).toFixed(1)}%`);
+          setStyle(state.element,'--light-y',`${(state.light.y*100).toFixed(1)}%`);
+          state.light = null;
+        }
+        setStyle(state.element,'--tilt-x',`${state.x.toFixed(2)}deg`);
+        setStyle(state.element,'--tilt-y',`${state.y.toFixed(2)}deg`);
       });
       debug.archiveProgress=archiveProgress;debug.wrapProgress=wrapProgress;debug.titleReveal=reveal;
     }
@@ -804,7 +873,8 @@
     function sync() {
       if (frame) cancelFrame(frame);frame=0;debug.active=false;
       if (!canMove()) {
-        targetReelX=targetReelY=0;tiltStates.forEach(state=>{state.tx=state.ty=0;});
+        targetReelX=targetReelY=0;
+        tiltStates.forEach(state=>{if (state.x || state.y || state.tx || state.ty) movingTilts.add(state);});
         pose(0,true);
       }
       wake();
@@ -824,10 +894,14 @@
         if (!state.rect) state.rect=state.element.getBoundingClientRect();
         const x=(event.clientX-state.rect.left)/state.rect.width,y=(event.clientY-state.rect.top)/state.rect.height;
         state.tx=(.5-y)*6;state.ty=(x-.5)*7;
-        state.element.style.setProperty('--light-x',`${(x*100).toFixed(1)}%`);
-        state.element.style.setProperty('--light-y',`${(y*100).toFixed(1)}%`);wake();
+        state.light = {x,y};
+        movingTilts.add(state);wake();
       },{passive:true});
-      state.element.addEventListener('pointerleave',()=>{state.tx=state.ty=0;wake();});
+      state.element.addEventListener('pointerleave',()=>{
+        state.tx=state.ty=0;
+        if (state.x || state.y || state.light) movingTilts.add(state);
+        wake();
+      });
     });
     window.addEventListener('scroll',()=>{scrollY=window.scrollY;reelBounds=null;tiltStates.forEach(s=>{s.rect=null;});wake();},{passive:true});
     window.addEventListener('pointermove',event=>{
@@ -865,11 +939,17 @@
     }
     const debug = { orbit: 0, renderer: 'fallback', active: false, frames: 0, dpr: 1, cpuMs: 0, triangles: 0, drawCalls: 0 };
     Object.defineProperty(window, '__tarixMotion', { value: debug, configurable: true });
+    // A browser hint, never a hardware requirement or a guarantee. Prefer
+    // the discrete GPU on fine-pointer desktops; keep the mobile power path.
+    const desktopGpu = finePointer.matches && window.innerWidth >= 820 &&
+      (!navigator.deviceMemory || navigator.deviceMemory > 4);
+    const powerPreference = desktopGpu ? 'high-performance' : 'low-power';
+    debug.powerPreference = powerPreference;
     let gl;
     try {
       gl = canvas.getContext('webgl', {
         alpha: true, antialias: true, depth: true, stencil: false,
-        premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'low-power'
+        premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference
       });
     } catch (_) {}
     if (!gl) {
@@ -898,6 +978,7 @@
     let targetX = 0, targetY = 0, dragX = 0, dragY = 0;
     let hoverX = 0, hoverY = 0, smoothHoverX = 0, smoothHoverY = 0;
     let studioTargetX = 0, studioTargetY = 0, studioX = 0, studioY = 0, studioBounds = null;
+    const gelColor = new Float32Array(3);
     const model = new Float32Array(9);
     const limited = (navigator.deviceMemory && navigator.deviceMemory <= 4) || window.innerWidth < 650;
     const maxDpr = limited ? 2.5 : 2;
@@ -967,6 +1048,7 @@
       uniform float uWire;
       uniform float uMode;
       uniform vec2 uStudioLight;
+      uniform vec3 uStudioGel;
       varying vec3 vPosition;
       varying vec3 vNormal;
       varying vec2 vUV;
@@ -998,6 +1080,7 @@
         color += bright * (broad * 0.50 + sharp * 0.40 + softbox * 0.72 + band * 0.08);
         color += vec3(0.65, 0.51, 0.28) * fresnel * 0.24;
         color += vec3(0.08, 0.24, 0.38) * rim * 0.85;
+        color += uStudioGel * (rim * 0.85 + softbox * 0.22 + sharp * 0.24);
         color *= rib;
         color = (color * (2.51 * color + vec3(0.03))) / (color * (2.43 * color + vec3(0.59)) + vec3(0.14));
         color = pow(clamp(color, 0.0, 1.0), vec3(0.96));
@@ -1044,7 +1127,7 @@
       }
       const indices = indexBuffer(triangles), lineIndices = indexBuffer(wires);
       const uniforms = {};
-      ['uModel', 'uAspect', 'uScale', 'uFloat', 'uShift', 'uWire', 'uMode', 'uStudioLight'].forEach(name => { uniforms[name] = gl.getUniformLocation(program, name); });
+      ['uModel', 'uAspect', 'uScale', 'uFloat', 'uShift', 'uWire', 'uMode', 'uStudioLight', 'uStudioGel'].forEach(name => { uniforms[name] = gl.getUniformLocation(program, name); });
       gl.clearColor(0, 0, 0, 0);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
       gl.disable(gl.CULL_FACE);
@@ -1076,10 +1159,10 @@
       const lightX = !canMove() ? 0 : studioX;
       const lightY = !canMove() ? 0 : studioY;
       gl.uniform2f(uniforms.uStudioLight, lightX, lightY);
-      debug.studioLight = [lightX, lightY];
-      scene.style.setProperty('--studio-x', `${(40 + lightX * 18).toFixed(2)}%`);
-      scene.style.setProperty('--studio-y', `${(35 + lightY * 16).toFixed(2)}%`);
-      scene.style.setProperty('--rim-x', `${(77 - lightX * 10).toFixed(2)}%`);
+      gl.uniform3fv(uniforms.uStudioGel, gelColor);
+      debug.studioLight ||= [0, 0];
+      debug.studioLight[0] = lightX; debug.studioLight[1] = lightY;
+      paintStudioAir(lightX, lightY);
       let calls = 0;
       if (wire < .999) {
         gl.enable(gl.DEPTH_TEST);
@@ -1121,6 +1204,7 @@
         }
         studioX += (studioTargetX - studioX) * easing;
         studioY += (studioTargetY - studioY) * easing;
+        for (let i = 0; i < 3; i++) gelColor[i] += (studioGel[i] - gelColor[i]) * easing;
         wire += (targetWire - wire) * (1 - Math.exp(-dt * .007));
         if (Math.abs(targetWire - wire) < .001) wire = targetWire;
         draw();
@@ -1139,6 +1223,7 @@
       stop();
       scene.classList.toggle('in-view', !!running());
       if (running()) { lastTime = lastPaint = performance.now(); frame = scheduleFrame(tick); debug.active = true; }
+      else if (!canMove() && !document.hidden) { gelColor.set(studioGel); if (inView) draw(); }
     }
     function resize() {
       // ResizeObserver calls this only for actual size changes, not pointer moves.
@@ -1167,6 +1252,9 @@
       viewButton.setAttribute('aria-pressed', String(!!targetWire));
       viewButton.setAttribute('aria-label', targetWire ? 'Show solid sculpture' : 'Show wireframe sculpture');
       if (!running()) { wire = targetWire; draw(); }
+    });
+    document.addEventListener('portfolio:studio-grade', () => {
+      if (!running() && inView && !document.hidden) { gelColor.set(studioGel); draw(); }
     });
     // Intentional mouse drag; touch is never captured, so vertical scrolling works.
     canvas.addEventListener('pointerdown', event => {
@@ -1229,7 +1317,7 @@
   })();
   // V6 shares the existing dispatcher and motion lifecycle; no second RAF loop.
   Object.defineProperty(window, 'tarixV6Motion', { value: Object.freeze({
-    scheduleFrame, cancelFrame, canMove,
+    scheduleFrame, cancelFrame, canMove, paintStudioAir,
     motionAllowed: () => motionEnabled && !document.hidden,
     onChange: listener => { motionListeners.add(listener); return () => motionListeners.delete(listener); },
     notify: broadcastMotion,

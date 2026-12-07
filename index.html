@@ -20,11 +20,12 @@
 
 
 <link href="styles.css?v=4.0" rel="stylesheet"/>
-<script defer="" src="app.js?v=7-stage1"></script>
+<script defer="" src="app.js?v=8-evolution-1"></script>
 <script defer="" src="cinematic-audio.js?v=6.1"></script>
 <script defer="" src="v6.js?v=7-hotfix"></script>
-<script defer="" src="cinematic.js?v=6.1"></script>
-<meta content="light" name="color-scheme"/><link as="font" crossorigin="" href="assets/barlow-condensed-bold.ttf" rel="preload" type="font/ttf"/><link as="font" crossorigin="" href="assets/dm-sans.ttf" rel="preload" type="font/ttf"/><link href="v4.css?v=4.0" rel="stylesheet"/><link href="v5.css?v=5.0" rel="stylesheet"/><link href="v6.css?v=7-final" rel="stylesheet"/><link href="cinematic.css?v=6.1" rel="stylesheet"/><link href="native-video.css?v=7-stage1" rel="stylesheet"/><link href="video-previews.css?v=7-stage2" rel="stylesheet"/><script defer="" src="video-previews.js?v=7-stage2"></script><link href="geralt.css?v=7-hotfix" rel="stylesheet"/><script defer="" src="geralt.js?v=7-hotfix"></script></head>
+<script defer="" src="cinematic.js?v=8-evolution-1"></script>
+<meta content="light" name="color-scheme"/><link as="font" crossorigin="" href="assets/barlow-condensed-bold.ttf" rel="preload" type="font/ttf"/><link as="font" crossorigin="" href="assets/dm-sans.ttf" rel="preload" type="font/ttf"/><link href="v4.css?v=4.0" rel="stylesheet"/><link href="v5.css?v=5.0" rel="stylesheet"/><link href="v6.css?v=7-final" rel="stylesheet"/><link href="cinematic.css?v=6.1" rel="stylesheet"/><link href="native-video.css?v=7-stage1" rel="stylesheet"/><link href="video-previews.css?v=7-stage2" rel="stylesheet"/><script defer="" src="video-previews.js?v=8-evolution-1"></script><link href="geralt.css?v=7-hotfix" rel="stylesheet"/><script defer="" src="geralt.js?v=7-hotfix"></script><link href="v8-evolution.css?v=1" rel="stylesheet"/>
+</head>
 <body><div aria-hidden="true" class="reading-progress"><span id="reading-progress"></span></div>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header" id="site-header">
@@ -44,12 +45,18 @@
 <div class="hero-description"><span aria-hidden="true" class="hero-rule"></span><p>3D animator. Film director. Video editor.<br/>Bringing live action and digital worlds together, from Bahrain.</p></div>
 <div class="hero-actions"><a class="button button--dark" data-magnetic="" href="#work">Explore the work <span aria-hidden="true">↘</span></a><a class="reel-link js-video" data-cursor="PLAY" data-project="showreel" href="assets/videos/showreel.mp4"><span class="round-play" data-magnetic=""><svg aria-hidden="true" fill="none" viewbox="0 0 24 24"><path d="m9 5 11 7-11 7V5Z" fill="currentColor"></path></svg></span><span>Play showreel<small>THE 2026 EDIT</small></span></a></div>
 </div>
-<div class="hero-art" id="hero-art"><div class="studio-light-plane" aria-hidden="true"></div>
+<div class="hero-art" id="hero-art" data-grade="gold"><div class="studio-light-plane" aria-hidden="true"></div><span class="stage-gate" aria-hidden="true"></span>
 <div class="art-topline"><span class="eyebrow"><span aria-hidden="true" class="status-dot"></span> The art of motion</span><div class="art-controls"><button aria-label="Show wireframe sculpture" aria-pressed="false" class="view-toggle" hidden="" id="view-toggle" type="button">Wireframe <svg aria-hidden="true" viewbox="0 0 20 20"><path d="m10 2 7 4v8l-7 4-7-4V6l7-4Zm0 0v16M3 6l14 8M17 6 3 14" fill="none" stroke="currentColor" stroke-width=".9"></path></svg></button><button aria-label="Disable camera flashes" aria-pressed="true" class="flash-toggle" id="flash-toggle" title="Disable camera flashes" type="button"><svg aria-hidden="true" viewbox="0 0 20 20"><path d="M11.5 2 4 11h5l-.5 7L16 8h-5l.5-6Z" fill="none" stroke="currentColor" stroke-width="1.2"></path><path class="flash-off-line" d="m3 3 14 14" stroke="currentColor" stroke-width="1.4"></path></svg><span>Flash on</span></button></div></div>
 <div aria-hidden="true" class="art-orbit"></div><div aria-hidden="true" class="art-orbit art-orbit--outer"><span></span></div><span aria-hidden="true" class="art-coordinate">X / Y / Z</span><span class="drag-hint" hidden="" id="drag-hint">Scroll to move / Drag to rotate</span>
 <div aria-hidden="true" class="sculpture-fallback" id="sculpture-fallback"><img alt="" class="sculpture-poster" decoding="async" height="1400" src="assets/motion-sculpture.webp" width="1400"/><img alt="" class="wire-poster" data-poster="assets/motion-wireframe.webp" decoding="async" height="1400" width="1400"/></div>
 <canvas aria-hidden="true" data-cursor="DRAG" id="motion-sculpture" tabindex="-1"></canvas>
 <span aria-hidden="true" class="art-cross art-cross--one">+</span><span aria-hidden="true" class="art-cross art-cross--two">+</span>
+<div class="studio-grade" role="group" aria-label="Sculpture lighting">
+<span class="studio-grade-label" aria-hidden="true">Light / gel</span>
+<button type="button" data-studio-gel="gold" data-cursor="GEL" aria-pressed="true">Gold</button>
+<button type="button" data-studio-gel="violet" data-cursor="GEL" aria-pressed="false">Violet</button>
+<button type="button" data-studio-gel="ember" data-cursor="GEL" aria-pressed="false">Ember</button>
+</div>
 <div class="art-caption"><span>Live action</span><span aria-hidden="true" class="art-caption__line"></span><span>Digital worlds</span></div>
 <div aria-label="Interactive 3D toolkit" class="studio-stage" id="studio-stage" role="group">
 <button aria-label="Rotate the Blender emblem" class="studio-prop studio-prop--blender" data-cursor="SPIN" id="blender-prop" title="Click to spin the Blender emblem" type="button">
