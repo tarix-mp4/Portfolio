@@ -495,8 +495,24 @@
   const stageMotion = { orbit: 0 };
   const studio = $('#hero-art');
   const bounceLight = $('.studio-light-plane', studio);
-  const studioGels = Object.freeze({ gold: [0, 0, 0], violet: [.21, .07, .46], ember: [.46, .13, .06] });
-  let studioGel = studioGels.gold;
+  // Scene-linear coefficients: shadow, base, reflected softboxes,
+  // sharp glint correction, grazing reflections, edge light, and wire ink.
+  // Gold retains the original V7 metallic response.
+  const studioMetals = Object.freeze({
+    gold:   [.12,.075,.032, .77,.56,.25, 1,.91,.66, 0,0,0, .65,.51,.28, .08,.24,.38, .85,.72,.48],
+    violet: [.035,.012,.085, .28,.055,.72, .78,.45,1.03, .16,.39,.02, .46,.18,.87, .10,.24,.79, .75,.55,1],
+    red:    [.074,.008,.018, .70,.024,.051, 1.04,.33,.37, -.04,.47,.41, .70,.15,.18, .32,.16,.28, 1,.45,.49]
+  });
+  const metalPose = new Float32Array(studioMetals.gold), metalStart = new Float32Array(metalPose);
+  let metalTarget = studioMetals.gold, metalAt = null, metalRevision = 0;
+  function sampleMetal(now, snap = false) {
+    if (metalAt === null) return;
+    const t = snap ? 1 : Math.max(0, Math.min(1, (now-metalAt) / 1000));
+    const f = t*t*(3-2*t);
+    for (let i=0; i<metalPose.length; i++) metalPose[i]=metalStart[i]+(metalTarget[i]-metalStart[i])*f;
+    metalRevision++;
+    if (t === 1) metalAt = null;
+  }
   const gelButtons = $$('[data-studio-gel]', studio);
   let airX = 0, airY = 0;
   function paintStudioAir(x, y) {
@@ -507,8 +523,12 @@
   }
   gelButtons.forEach(button => button.addEventListener('click', () => {
     const gel = button.dataset.studioGel;
-    if (!studioGels[gel] || studio.dataset.grade === gel) return;
-    studioGel = studioGels[gel];
+    if (!Object.prototype.hasOwnProperty.call(studioMetals, gel) || studio.dataset.grade === gel) return;
+    const now = performance.now();
+    sampleMetal(now);
+    metalStart.set(metalPose);
+    metalTarget = studioMetals[gel]; metalAt = now;
+    if (!canMove()) sampleMetal(now,true);
     studio.dataset.grade = gel;
     gelButtons.forEach(option => option.setAttribute('aria-pressed', String(button === option)));
     document.dispatchEvent(new Event('portfolio:studio-grade'));
@@ -933,7 +953,39 @@
     const fallback = $('#sculpture-fallback');
     const viewButton = $('#view-toggle');
     const hint = $('#drag-hint');
+    // Only no-WebGL/context-loss uses these plates. Decode before revealing
+    // an identical-alpha image; ignore late resolutions after a newer choice.
+    let posterStack;
+    const posterDecodes = new Map();
+    function syncMaterialPoster() {
+      if (!posterStack) {
+        const original = $('.sculpture-poster', fallback);
+        posterStack = document.createElement('div');
+        posterStack.className = 'sculpture-material-stack';
+        posterStack.dataset.posterMaterial = original.dataset.plate = 'gold';
+        original.before(posterStack);
+        posterStack.append(original);
+      }
+      const key = scene.dataset.grade;
+      if (!Object.prototype.hasOwnProperty.call(studioMetals, key)) return;
+      if (key === 'gold') { posterStack.dataset.posterMaterial = key; return; }
+      if (!posterDecodes.has(key)) {
+        const plate = new Image(1400, 1400);
+        plate.alt = ''; plate.draggable = false; plate.decoding = 'async';
+        plate.dataset.plate = key;
+        const ready = new Promise(resolve => {
+          plate.onload = () => resolve(true); plate.onerror = () => resolve(false);
+          plate.src = 'assets/motion-sculpture-' + key + '.webp';
+        });
+        posterStack.append(plate);
+        posterDecodes.set(key, (plate.decode ? plate.decode().then(()=>true,()=>ready) : ready));
+      }
+      posterDecodes.get(key).then(ok => {
+        if (ok && scene.dataset.grade === key) posterStack.dataset.posterMaterial = key;
+      });
+    }
     function loadWirePoster() {
+      fallback.classList.add('has-wire-plate');
       const image = $('.wire-poster', fallback);
       if (image && !image.getAttribute('src')) image.src = image.dataset.poster;
     }
@@ -954,6 +1006,8 @@
     } catch (_) {}
     if (!gl) {
       debug.reason = 'WebGL context is unavailable in this browser';
+      syncMaterialPoster();
+      document.addEventListener('portfolio:studio-grade', syncMaterialPoster);
       canvas.hidden = true;
       viewButton.hidden = false;
       let posterVisible = true;
@@ -978,7 +1032,7 @@
     let targetX = 0, targetY = 0, dragX = 0, dragY = 0;
     let hoverX = 0, hoverY = 0, smoothHoverX = 0, smoothHoverY = 0;
     let studioTargetX = 0, studioTargetY = 0, studioX = 0, studioY = 0, studioBounds = null;
-    const gelColor = new Float32Array(3);
+    let sentMetalRevision = -1;
     const model = new Float32Array(9);
     const limited = (navigator.deviceMemory && navigator.deviceMemory <= 4) || window.innerWidth < 650;
     const maxDpr = limited ? 2.5 : 2;
@@ -1048,13 +1102,13 @@
       uniform float uWire;
       uniform float uMode;
       uniform vec2 uStudioLight;
-      uniform vec3 uStudioGel;
+      uniform vec3 uMetal[7];
       varying vec3 vPosition;
       varying vec3 vNormal;
       varying vec2 vUV;
       void main() {
         if (uMode > 0.5) {
-          gl_FragColor = vec4(0.85, 0.72, 0.48, uWire * 0.7);
+          gl_FragColor = vec4(uMetal[6], uWire * 0.7);
           return;
         }
         vec3 N = normalize(vNormal);
@@ -1073,14 +1127,12 @@
         float band = smoothstep(0.89, 1.0, cos(R.x * 3.8 + R.z * 2.4 + uStudioLight.x * 0.45));
         float rim = pow(max(dot(N, rimLight), 0.0), 1.8) * fresnel;
         float rib = 0.985 + 0.015 * cos(vUV.y * 360.0);
-        vec3 darkGold = vec3(0.12, 0.075, 0.032);
-        vec3 gold = vec3(0.77, 0.56, 0.25);
-        vec3 bright = vec3(1.0, 0.91, 0.66);
-        vec3 color = darkGold + gold * (diffuse * 0.88 + fill * 0.2);
+        vec3 bright = uMetal[2];
+        vec3 color = uMetal[0] + uMetal[1] * (diffuse * 0.88 + fill * 0.2);
         color += bright * (broad * 0.50 + sharp * 0.40 + softbox * 0.72 + band * 0.08);
-        color += vec3(0.65, 0.51, 0.28) * fresnel * 0.24;
-        color += vec3(0.08, 0.24, 0.38) * rim * 0.85;
-        color += uStudioGel * (rim * 0.85 + softbox * 0.22 + sharp * 0.24);
+        color += uMetal[3] * (sharp * 0.40);
+        color += uMetal[4] * fresnel * 0.24;
+        color += uMetal[5] * rim * 0.85;
         color *= rib;
         color = (color * (2.51 * color + vec3(0.03))) / (color * (2.43 * color + vec3(0.59)) + vec3(0.14));
         color = pow(clamp(color, 0.0, 1.0), vec3(0.96));
@@ -1127,7 +1179,9 @@
       }
       const indices = indexBuffer(triangles), lineIndices = indexBuffer(wires);
       const uniforms = {};
-      ['uModel', 'uAspect', 'uScale', 'uFloat', 'uShift', 'uWire', 'uMode', 'uStudioLight', 'uStudioGel'].forEach(name => { uniforms[name] = gl.getUniformLocation(program, name); });
+      ['uModel', 'uAspect', 'uScale', 'uFloat', 'uShift', 'uWire', 'uMode', 'uStudioLight'].forEach(name => { uniforms[name] = gl.getUniformLocation(program, name); });
+      uniforms.metal = gl.getUniformLocation(program, 'uMetal[0]');
+      sentMetalRevision = -1; // A restored context has new uniform storage.
       gl.clearColor(0, 0, 0, 0);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
       gl.disable(gl.CULL_FACE);
@@ -1159,7 +1213,11 @@
       const lightX = !canMove() ? 0 : studioX;
       const lightY = !canMove() ? 0 : studioY;
       gl.uniform2f(uniforms.uStudioLight, lightX, lightY);
-      gl.uniform3fv(uniforms.uStudioGel, gelColor);
+      sampleMetal(started, !canMove());
+      if (sentMetalRevision !== metalRevision) {
+        gl.uniform3fv(uniforms.metal, metalPose);
+        sentMetalRevision = metalRevision;
+      }
       debug.studioLight ||= [0, 0];
       debug.studioLight[0] = lightX; debug.studioLight[1] = lightY;
       paintStudioAir(lightX, lightY);
@@ -1204,7 +1262,6 @@
         }
         studioX += (studioTargetX - studioX) * easing;
         studioY += (studioTargetY - studioY) * easing;
-        for (let i = 0; i < 3; i++) gelColor[i] += (studioGel[i] - gelColor[i]) * easing;
         wire += (targetWire - wire) * (1 - Math.exp(-dt * .007));
         if (Math.abs(targetWire - wire) < .001) wire = targetWire;
         draw();
@@ -1223,7 +1280,7 @@
       stop();
       scene.classList.toggle('in-view', !!running());
       if (running()) { lastTime = lastPaint = performance.now(); frame = scheduleFrame(tick); debug.active = true; }
-      else if (!canMove() && !document.hidden) { gelColor.set(studioGel); if (inView) draw(); }
+      else if (!canMove() && !document.hidden) { sampleMetal(performance.now(), true); if (inView) draw(); }
     }
     function resize() {
       // ResizeObserver calls this only for actual size changes, not pointer moves.
@@ -1244,6 +1301,7 @@
       viewButton.hidden = false; hint.hidden = true;
       if (targetWire) loadWirePoster();
       debug.renderer = 'fallback';
+      syncMaterialPoster();
     }
     viewButton.addEventListener('click', () => {
       targetWire = targetWire ? 0 : 1;
@@ -1254,7 +1312,8 @@
       if (!running()) { wire = targetWire; draw(); }
     });
     document.addEventListener('portfolio:studio-grade', () => {
-      if (!running() && inView && !document.hidden) { gelColor.set(studioGel); draw(); }
+      if (debug.renderer === 'fallback') syncMaterialPoster();
+      if (!running() && inView && !document.hidden) draw();
     });
     // Intentional mouse drag; touch is never captured, so vertical scrolling works.
     canvas.addEventListener('pointerdown', event => {
