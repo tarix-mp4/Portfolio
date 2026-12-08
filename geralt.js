@@ -13,9 +13,9 @@
   const cat = document.createElement('button'); cat.id = 'geralt-cat'; cat.className = 'geralt-cat is-peeking';
   cat.type = 'button'; cat.disabled = true; cat.hidden = true;
   cat.setAttribute('aria-label','A cat is peeking. Discover Geralt');
-  cat.innerHTML = '<span class="geralt-art"><img src="assets/geralt.svg" alt="Geralt, a white cat with one blue eye and one golden eye" width="1254" height="1254" decoding="async" draggable="false"></span><span class="geralt-pocket" aria-hidden="true"></span>';
+  cat.innerHTML = '<img class="geralt-crate crate-back" src="assets/geralt-box/cardboard-box-back.svg" width="64" height="64" alt="" aria-hidden="true" draggable="false"><span class="geralt-art"><img src="assets/geralt.svg" alt="Geralt, a white cat with one blue eye and one golden eye" width="1254" height="1254" decoding="async" draggable="false"></span><img class="geralt-crate crate-front" src="assets/geralt-box/cardboard-box-front.svg" width="64" height="64" alt="" aria-hidden="true" draggable="false">';
   system.append(cat); document.body.append(system);
-  const art = cat.firstElementChild, pocket = cat.lastElementChild;
+  const art=cat.querySelector('.geralt-art'), crates=[...cat.querySelectorAll('.geralt-crate')];
   // Both viewport surfaces are direct body children, outside every animated section.
   const dock = document.createElement('div'); dock.id = 'geralt-dock'; dock.hidden = true; document.body.append(dock);
   const dialog = document.createElement('dialog'); dialog.id = 'geralt-dialog';
@@ -40,14 +40,13 @@
   function later(ms,fn){clearTimer();timer=setTimeout(()=>{timer=0;fn();},ms);}
   function wake(){if(!frame)frame=schedule(reconcile);}
   function mirror(place){
-    if(found)return;
-    const style=getComputedStyle(place.host),mount=place.mount;
-    for(const name of place.copiedVars||[])mount.style.removeProperty(name);
-    place.copiedVars=[];
-    for(const name of Array.from(place.host.style)){if(name.startsWith('--')){mount.style.setProperty(name,place.host.style.getPropertyValue(name));place.copiedVars.push(name);}}
-    const transform=place.host.style.transform || (place.id==='photograph'?'perspective(1000px) rotateX(var(--photo-rx,0deg)) rotateY(var(--photo-ry,0deg)) translateY(var(--photo-lift,0px))':place.id==='contact'?'perspective(950px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg))':'none');
-    mount.style.transform=transform;mount.style.transformOrigin=style.transformOrigin;
-    mount.style.transitionProperty='transform';mount.style.transitionDuration=style.transitionDuration;mount.style.transitionTimingFunction=style.transitionTimingFunction;
+    if(found || current!==place)return;
+    const host=place.host,mount=place.mount;
+    // Only the active hiding plane needs a copy of its foreground's pose.
+    const props=place.id==='photograph'?['--photo-rx','--photo-ry','--photo-lift']:place.id==='contact'?['--tilt-x','--tilt-y']:[];
+    for(const name of props){const value=host.style.getPropertyValue(name);if(mount.style.getPropertyValue(name)!==value)mount.style.setProperty(name,value);}
+    const transform=host.style.transform || (place.id==='photograph'?'perspective(1000px) rotateX(var(--photo-rx,0deg)) rotateY(var(--photo-ry,0deg)) translateY(var(--photo-lift,0px))':place.id==='contact'?'perspective(950px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg))':'none');
+    if(mount.style.transform!==transform)mount.style.transform=transform;
   }
   function layout(place){
     if(found)return;
@@ -82,7 +81,7 @@
     const mount=document.createElement('span');mount.className='geralt-hideout';mount.dataset.location=place.id;
     mount.innerHTML='<span class="geralt-pose"><span class="geralt-window"></span></span>';
     parent.insertBefore(mount,place.host);place.mount=mount;place.pose=mount.firstElementChild;place.window=place.pose.firstElementChild;
-    const observer=new MutationObserver(()=>mirror(place));observer.observe(place.host,{attributes:true,attributeFilter:['style']});mirrors.push(observer);
+    place.observer=new MutationObserver(()=>mirror(place));mirrors.push(place.observer);
     layout(place);
   }
   function visible(place){
@@ -101,7 +100,7 @@
     }
     return true;
   }
-  function stop(){epoch++;clearTimer();peek?.cancel();peek=null;cat.hidden=true;cat.disabled=true;focusHold=false;current=null;phase('hidden');}
+  function stop(){current?.observer.disconnect();epoch++;clearTimer();peek?.cancel();peek=null;cat.hidden=true;cat.disabled=true;focusHold=false;current=null;phase('hidden');}
   function choose(){
     revealPending=false;
     return definitions.filter(visible).sort((a,b)=>Math.abs(a.pose.getBoundingClientRect().top-innerHeight*.46)-Math.abs(b.pose.getBoundingClientRect().top-innerHeight*.46))[0];
@@ -125,13 +124,16 @@
     later(3000,()=>{if(!current||!visible(current)){stop();wake();return;}emerge(token);});
   }
   function start(place){
-    stop();current=place;layout(place);place.window.append(cat);cat.className='geralt-cat is-peeking';
+    stop();current=place;layout(place);
+    const style=getComputedStyle(place.host);place.mount.style.transformOrigin=style.transformOrigin;
+    place.mount.style.transitionProperty='transform';place.mount.style.transitionDuration=style.transitionDuration;place.mount.style.transitionTimingFunction=style.transitionTimingFunction;
+    place.observer.observe(place.host,{attributes:true,attributeFilter:['style']});place.window.append(cat);cat.className='geralt-cat is-peeking';
     cat.style.cssText=`width:${place.sizeNow}px;height:${place.sizeNow}px;--geralt-tilt:${place.tilt}deg;`;
     system.dataset.location=place.id;phase('waiting');const token=epoch;later(780+definitions.indexOf(place)*65,()=>emerge(token));
   }
   function reconcile(){
     frame=0;
-    if(found){if(mode==='resting'){dock.hidden=blocked();cat.disabled=dock.hidden;}return;}
+    if(found){if(mode==='resting'){dock.hidden=blocked();cat.disabled=dock.hidden;if(dock.hidden||quiet())stopIdle();else scheduleIdle();}return;}
     if(blocked()){if(current)stop();return;}
     if(current&&visible(current))return;
     if(current)stop();
@@ -144,11 +146,20 @@
     for(const place of definitions){place.mount.remove();place.host.classList.remove('geralt-foreground','geralt-paper-surface');}
     parents.forEach(p=>p.classList.remove('geralt-anchor-parent','geralt-layer-parent'));
   }
+  let idleTimer=0,headMotion=null;
+  function stopIdle(){clearTimeout(idleTimer);idleTimer=0;headMotion?.cancel();headMotion=null;}
+  function scheduleIdle(){
+    if(idleTimer||mode!=='resting'||dock.hidden||quiet()||document.hidden)return;
+    idleTimer=setTimeout(()=>{idleTimer=0;if(mode!=='resting'||dock.hidden||quiet()||document.hidden)return;
+      headMotion=art.firstElementChild.animate([{transform:'none'},{transform:'translateY(7%) rotate(-2deg)',offset:.4},{transform:'translateY(7%) rotate(-2deg)',offset:.58},{transform:'none'}],{duration:1050,easing:'ease-in-out'});
+      scheduleIdle();
+    },14000+Math.random()*6500);
+  }
   async function discover(){
     const fromPeek=mode==='peeking';
     if(mode!=='resting'&&!(fromPeek&&['visible','emerging'].includes(system.dataset.phase)))return;
-    const old=cat.getBoundingClientRect(),turn=fromPeek?current.turn:0,tilt=fromPeek?current.tilt:0;
-    const visibleFraction=fromPeek?current.depth/current.sizeNow:.76;
+    stopIdle();const old=(fromPeek?cat:art).getBoundingClientRect(),turn=fromPeek?current.turn:0,tilt=fromPeek?current.tilt:0;
+    const visibleFraction=fromPeek?current.depth/current.sizeNow:.57;
     found=true;system.dataset.found='true';clearTimer();epoch++;peek?.cancel();peek=null;if(frame)cancel(frame);frame=0;
     mode='celebration';phase('discovering');entered=false;const token=++flightEpoch;cancelFlights();
     cat.hidden=false;cat.disabled=false;cat.className='geralt-cat is-full';cat.style.cssText='';
@@ -173,14 +184,17 @@
     cat.className='geralt-cat is-full is-docking';cat.disabled=true;dialog.classList.add('is-closing');
     const current=cat.getBoundingClientRect();
     if(!quiet()){
-      flights.push(cat.animate([{transform:`translate(${old.left-current.left}px,${old.top-current.top}px) scale(${old.width/current.width})`},{transform:`translate(${target.left-current.left}px,${target.top-current.top}px) scale(${target.width/current.width})`}],{duration:560,easing:'cubic-bezier(.3,.75,.2,1)',fill:'both'}));
-      flights.push(pocket.animate([{opacity:0},{opacity:1}],{duration:240,delay:320,fill:'both'}));
-      flights.push(art.animate([{clipPath:'inset(0)'},{clipPath:'inset(0 0 24% 0)'}],{duration:120,delay:440,easing:'ease-in',fill:'both'}));
+      // FLIP uses the same center origin as the shell's CSS transform. The
+      // previous left-edge delta missed the target by half the change in size.
+      const pose=r=>`translate(${r.left+r.width/2-current.left-current.width/2}px,${r.top+r.height/2-current.top-current.height/2}px) scale(${r.width/current.width})`;
+      flights.push(cat.animate([{transform:pose(old)},{transform:pose(target)}],{duration:680,easing:'cubic-bezier(.35,.02,.18,1)',fill:'both'}));
+      for(const layer of crates)flights.push(layer.animate([{opacity:0,transform:'translateY(10%) scale(.96)',offset:0},{opacity:0,transform:'translateY(10%) scale(.96)',offset:.42},{opacity:1,transform:'none',offset:.88},{opacity:1,transform:'none'}],{duration:680,easing:'ease-out',fill:'both'}));
+      flights.push(art.animate([{transform:'none'},{transform:'none',offset:.30},{transform:'translate(1%,-18%) scale(.66)'}],{duration:680,easing:'ease-in-out',fill:'both'}));
       flights.push(message.animate([{opacity:1},{opacity:0,transform:'translateY(6px)'}],{duration:180,fill:'both'}));
       await Promise.all(flights.map(a=>a.finished.catch(()=>{})));
     }
     if(token!==flightEpoch)return;
-    dock.append(cat);cat.className='geralt-cat is-resting';cat.style.cssText='';cancelFlights();dialog.close();mode='resting';phase('resting');cat.setAttribute('aria-label','Geralt. Replay the discovery');cat.title='Geralt';restoreSite();dock.hidden=blocked();cat.disabled=dock.hidden;cat.focus({preventScroll:true});
+    dock.append(cat);cat.className='geralt-cat is-resting';cat.style.cssText='';cancelFlights();dialog.close();mode='resting';phase('resting');cat.setAttribute('aria-label','Geralt. Replay the discovery');cat.title='Geralt in his cardboard box';restoreSite();dock.hidden=blocked();cat.disabled=dock.hidden;cat.focus({preventScroll:true});if(!quiet())cat.animate([{transform:'translateY(0)'},{transform:'translateY(2.5px) scale(1.018,.977)',offset:.33},{transform:'translateY(-1px)',offset:.7},{transform:'none'}],{duration:270,easing:'ease-out'});scheduleIdle();
   }
   cat.addEventListener('click',event=>{if(mode==='resting'||mode==='peeking'){event.preventDefault();event.stopPropagation();discover();}});
   cat.addEventListener('focus',()=>{if(mode==='peeking'&&system.dataset.phase==='visible'){focusHold=true;clearTimer();}});
@@ -202,7 +216,7 @@
   const menu=$('#mobile-nav');if(menu)new MutationObserver(wake).observe(menu,{attributes:true,attributeFilter:['hidden']});
   motion?.onChange(()=>{if(!found)stop();wake();});reduced.addEventListener('change',()=>{if(!found)stop();wake();});
   addEventListener('scroll',()=>{if(!found)wake();},{passive:true});addEventListener('resize',resized,{passive:true});
-  addEventListener('pageshow',wake);addEventListener('pagehide',()=>{clearTimer();if(frame)cancel(frame);frame=0;if(!found)stop();});document.addEventListener('visibilitychange',wake);
+  addEventListener('pageshow',wake);addEventListener('pagehide',()=>{stopIdle();clearTimer();if(frame)cancel(frame);frame=0;if(!found)stop();});document.addEventListener('visibilitychange',wake);
   // Only open/closed UI state matters after discovery. Never read project coordinates for the dock.
   new MutationObserver(()=>{if(found&&mode==='resting')wake();}).observe(root,{attributes:true,attributeFilter:['class']});
   document.addEventListener('close',wake,true);wake();
