@@ -1374,9 +1374,39 @@
       resize(); sync();
     } catch (error) { debug.reason = String(error.message || error); fallbackMode(); }
   })();
+  // Each group paints at most its latest pointer position once per frame.
+  // Bounds follow resize/scroll, but won't force a layout on every mouse event.
+  function framePointer(elements, paint, clear) {
+    let active=null,bounds=null,task=0,x=0,y=0;
+    function invalidate(){bounds=null;}
+    function reset(){
+      if(task)cancelFrame(task);task=0;
+      if(active)clear(active);
+      active=null;invalidate();
+    }
+    function next(){
+      task=0;if(!active||!canMove())return;
+      bounds ||= active.getBoundingClientRect();
+      if(bounds.width&&bounds.height)paint(active,bounds,x,y);
+    }
+    for(const el of elements){
+      el.addEventListener('pointermove',event=>{
+        if(event.pointerType!=='mouse'||!finePointer.matches||!canMove())return;
+        if(el!==active){reset();active=el;}
+        x=event.clientX;y=event.clientY;if(!task)task=scheduleFrame(next);
+      },{passive:true});
+      el.addEventListener('pointerleave',()=>{if(el===active)reset();},{passive:true});
+      el.addEventListener('pointercancel',()=>{if(el===active)reset();},{passive:true});
+    }
+    addEventListener('scroll',invalidate,{passive:true});
+    addEventListener('resize',invalidate,{passive:true});
+    addEventListener('pagehide',reset);
+    document.addEventListener('portfolio:layout',invalidate);
+    motionListeners.add(()=>{if(!canMove())reset();});
+  }
   // V6 shares the existing dispatcher and motion lifecycle; no second RAF loop.
   Object.defineProperty(window, 'tarixV6Motion', { value: Object.freeze({
-    scheduleFrame, cancelFrame, canMove, paintStudioAir,
+    scheduleFrame, cancelFrame, canMove, paintStudioAir, framePointer,
     motionAllowed: () => motionEnabled && !document.hidden,
     onChange: listener => { motionListeners.add(listener); return () => motionListeners.delete(listener); },
     notify: broadcastMotion,

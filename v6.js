@@ -40,6 +40,8 @@
   // One native dialog, one sharp uncropped photograph. Original links still
   // open source images when JS/dialog support is absent or a modifier is used.
   let requestedIndex = 0, loadToken = 0, returnFocus = null, swipe = null;
+  let currentPrint=-1,outgoing=null;
+  function discardOutgoing(){outgoing?.remove();outgoing=null;}
   const thumbnailButtons = photos.map((photo, i) => {
     const button = document.createElement('button'); button.type = 'button'; button.className = 'viewer-thumb';
     button.setAttribute('aria-label', `View photograph ${photo.number}: ${photo.title}`);
@@ -56,6 +58,16 @@
     const preload = new Image(); preload.src = source;
     try { await preload.decode(); } catch (_) { /* All local originals are included as fallback. */ }
     if (token !== loadToken || !photoDialog.open) return;
+    discardOutgoing();
+    if(currentPrint!==-1&&currentPrint!==requestedIndex&&motion.motionAllowed()&&viewerImage.naturalWidth){
+      const previous=viewerImage.cloneNode(false);
+      previous.removeAttribute('id');previous.setAttribute('aria-hidden','true');previous.alt='';
+      previous.classList.add('viewer-outgoing');
+      viewerImage.after(previous);outgoing=previous;
+      previous.animate([{opacity:1},{opacity:0}],{duration:350,easing:'cubic-bezier(.4,0,.25,1)'})
+        .finished.catch(()=>{}).finally(()=>{previous.remove();if(outgoing===previous)outgoing=null;});
+    }
+    currentPrint=requestedIndex;
     viewerImage.src = preload.naturalWidth ? source : photo.original;
     viewerImage.alt = photo.alt;
     $('#viewer-title').textContent = photo.title;
@@ -67,7 +79,7 @@
     });
     debug.viewerIndex = requestedIndex;
     viewerImage.getAnimations().forEach(animation => animation.cancel());
-    if (motion.motionAllowed()) viewerImage.animate([{ opacity: .4, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'ease-out' });
+    if (motion.motionAllowed() && !outgoing) viewerImage.animate([{opacity:.45,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:310,easing:'ease-out'});
     if (!dataSaver) {
       // Adjacent small frames warm the cache only after deliberate viewing.
       [-1, 1].forEach(delta => { const image = new Image(); image.src = photos[(requestedIndex + delta + photos.length) % photos.length].variants[1].src; });
@@ -90,7 +102,7 @@
   $('#photo-prev').addEventListener('click', () => stepPhoto(-1));
   $('#photo-next').addEventListener('click', () => stepPhoto(1));
   photoDialog.addEventListener('close', () => {
-    loadToken++; swipe = null; viewerImage.getAnimations().forEach(a => a.cancel());
+    loadToken++; swipe = null; currentPrint=-1;discardOutgoing();viewerImage.removeAttribute('src');viewerImage.getAnimations().forEach(a => a.cancel());
     if (!$('#project-dialog').open) { root.classList.remove('screening'); document.body.classList.remove('dialog-open'); }
     motion.notify();
     returnFocus?.focus({ preventScroll: true });
@@ -140,23 +152,16 @@
   const photoItems = $$('.photo-item');
 
   // Cursor response is on the frame, never a color/filter change to the image.
-  $$('.photo-open').forEach(link => {
-    const frame = $('.photo-tilt', link); let bounds = null;
-    link.addEventListener('pointerenter', () => { bounds = link.getBoundingClientRect(); });
-    link.addEventListener('pointermove', event => {
-      if (!motion.canMove() || !fine.matches || event.pointerType !== 'mouse') return;
-      bounds ||= link.getBoundingClientRect();
-      const x = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
-      const y = Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height));
-      frame.style.setProperty('--photo-rx', `${((.5-y)*2.8).toFixed(2)}deg`);
-      frame.style.setProperty('--photo-ry', `${((x-.5)*3.2).toFixed(2)}deg`);
-      frame.style.setProperty('--photo-lift', '-3px');
-      frame.style.setProperty('--photo-x', `${(x*100).toFixed(1)}%`); frame.style.setProperty('--photo-y', `${(y*100).toFixed(1)}%`);
-    }, { passive: true });
-    const reset = () => { bounds = null; frame.style.setProperty('--photo-rx','0deg'); frame.style.setProperty('--photo-ry','0deg'); frame.style.setProperty('--photo-lift','0px'); };
-    link.addEventListener('pointerleave', reset); motion.onChange(() => { if (!motion.canMove()) reset(); });
-    window.addEventListener('scroll', () => { bounds = null; }, { passive: true });
-  });
+  motion.framePointer($$('.photo-open'),(link,bounds,clientX,clientY)=>{
+    const frame=$('.photo-tilt',link);
+    const x=Math.max(0,Math.min(1,(clientX-bounds.left)/bounds.width));
+    const y=Math.max(0,Math.min(1,(clientY-bounds.top)/bounds.height));
+    frame.style.setProperty('--photo-rx',`${((.5-y)*2.8).toFixed(2)}deg`);
+    frame.style.setProperty('--photo-ry',`${((x-.5)*3.2).toFixed(2)}deg`);
+    frame.style.setProperty('--photo-lift','-3px');
+    frame.style.setProperty('--photo-x',`${(x*100).toFixed(1)}%`);
+    frame.style.setProperty('--photo-y',`${(y*100).toFixed(1)}%`);
+  },link=>{const frame=$('.photo-tilt',link);['--photo-rx','--photo-ry','--photo-lift','--photo-x','--photo-y'].forEach(name=>frame.style.removeProperty(name));});
 
   // A real local hinge motion on the ORIGINAL clapper bar, plus an independent
   // small reel roll. Repeated clicks queue complete takes instead of restarting.

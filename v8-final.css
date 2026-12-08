@@ -1,0 +1,60 @@
+/* Camera cue / editorial movement. Project media and original fonts stay untouched. */
+.desktop-nav a {transition:color .28s ease}
+.desktop-nav a>span {transition:transform .34s var(--ease),color .25s ease}
+.desktop-nav a:is(:hover,:focus-visible,[aria-current])>span {transform:translateY(-7px)}
+.desktop-nav a:focus-visible::after {transform:scaleX(1)}
+.mobile-nav:not([hidden]) a {animation:nav-cue 460ms var(--ease) both}
+.mobile-nav:not([hidden]) a:nth-child(2){animation-delay:45ms}
+.mobile-nav:not([hidden]) a:nth-child(3){animation-delay:90ms}
+.mobile-nav:not([hidden]) a:nth-child(4){animation-delay:135ms}
+.mobile-nav:not([hidden]) a:nth-child(5){animation-delay:180ms}
+@keyframes nav-cue{from{opacity:0;transform:translateX(-9px)}}
+.hero-actions .button svg,.back-to-top .rewind-icon {transition:transform .4s var(--ease)}
+.hero-actions .button:is(:hover,:focus-visible) svg {transform:translate(3px,3px)}
+.back-to-top:is(:hover,:focus-visible) .rewind-icon {transform:translateY(-5px)}
+
+.archive-cue {display:grid;grid-template-columns:max-content minmax(0,max-content) 1fr max-content;align-items:center;gap:clamp(9px,2vw,30px);min-height:52px;margin:0 0 11px;color:#c5b29a;font:10px/1.4 ui-monospace,monospace;letter-spacing:.095em}
+.archive-cue strong {color:#ece4d5;font:500 clamp(12px,1.15vw,20px)/1.35 var(--sans);letter-spacing:.008em;max-width:40ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.archive-cue b {color:var(--gold-light);font-weight:400}
+.archive-cue-ruler {height:8px;background:repeating-linear-gradient(90deg,#d8bd852b 0 1px,transparent 1px 11px);mask-image:linear-gradient(90deg,#000,transparent 96%)}
+.project-caption h3 a,.project-arrow {transition:color .3s ease,border-color .3s ease,transform .4s var(--ease)}
+.project-card.is-cued .project-caption h3 a {color:#f2d6a4}
+.project-card:is(:hover,:focus-within) .project-arrow {transform:translate(3px,-3px)}
+.project-focus {left:50%;top:48%;transform:translate3d(var(--project-fx,0px),var(--project-fy,0px),0) translate(-50%,-50%);transition:opacity .25s,transform .15s ease-out}
+.project-visual {transition:border-color .35s ease}
+.project-card.is-cued .project-visual {border-color:#bda37891}
+.project-card--featured .project-caption {align-self:center}
+@media (min-width:980px){
+  .project-card--a-quiet-trail {grid-column:span 7}
+  .project-card--elham {grid-column:span 5;margin-top:clamp(32px,5vw,100px)}
+}
+@media (max-width:640px){
+  .archive-cue{grid-template-columns:max-content minmax(0,max-content) 1fr;min-height:43px;font-size:9px}
+  .archive-cue>span:last-child{display:none}
+}
+#project-dialog[open] .dialog-shell {animation:monitor-rise 270ms var(--ease) both}
+@keyframes monitor-rise {from{opacity:.64;transform:translateY(8px)}}
+
+.exhibition-print {min-width:0;display:inline-flex;flex-direction:column;gap:6px;color:#ead5b1;margin-left:auto;font:11px/1.4 var(--sans);text-align:right;}
+.exhibition-meter {width:100%;height:1px;max-width:170px;background:#e6cca943;position:relative;display:block}
+.exhibition-meter::after {content:"";position:absolute;inset:0;background:#ead6ac;transform:scaleX(var(--print-progress,.1111));transform-origin:left;transition:transform .46s var(--ease)}
+.viewer-stage {position:relative;isolation:isolate}
+.viewer-outgoing {position:absolute;inset:0;margin:auto;z-index:1;pointer-events:none;}
+.viewer-thumb {position:relative}
+.viewer-thumb::after {content:"";position:absolute;inset:auto 3px 2px;height:1px;background:#ffe1a4;transform:scaleX(0);transform-origin:left;transition:transform .34s var(--ease)}
+.viewer-thumb[aria-current=true]::after {transform:scaleX(1)}
+.photo-dialog .viewer-nav button span {transition:transform .3s var(--ease)}
+#photo-prev:is(:hover,:focus-visible) span {transform:translateX(-3px)}
+#photo-next:is(:hover,:focus-visible) span {transform:translateX(3px)}
+
+.wrap-period {display:inline-block;}
+.wrap-scene-caption {transition:color .32s ease}
+.wrap-scene:focus-within .wrap-scene-caption {color:#f3d5a0}
+.about-copy .text-link,.experience-intro .text-link {text-underline-offset:.3em}
+html.motion-paused :is(.desktop-nav a>span,.hero-actions .button svg,.project-focus,.project-arrow,.exhibition-meter::after,.viewer-thumb::after) {transition:none}
+html.motion-paused :is(.mobile-nav:not([hidden]) a,#project-dialog[open] .dialog-shell) {animation:none}
+@media (prefers-reduced-motion:reduce){
+  :is(.desktop-nav a>span,.hero-actions .button svg,.project-focus,.project-arrow,.exhibition-meter::after,.viewer-thumb::after) {transition:none}
+  :is(.mobile-nav:not([hidden]) a,#project-dialog[open] .dialog-shell){animation:none}
+}
+@media print{.archive-cue,.exhibition-print{display:none}}

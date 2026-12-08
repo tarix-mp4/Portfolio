@@ -145,6 +145,8 @@
   const scan = document.createElement('span'); scan.className = 'archive-tech-scan'; scan.setAttribute('aria-hidden','true');
   $('.archive-atmosphere')?.append(scan);
   const seenTransitions = new Set();
+  const currentPrint=$('#exhibition-print'), printMeter=$('.exhibition-meter');
+  let visiblePrint='';
   function measure() {
     sections = ['work','photography','about','contact'].map(id => {
       const element = $('#'+id), r = element.getBoundingClientRect();
@@ -178,7 +180,12 @@
       paletteLayers.forEach((layer,i)=>{layer.style.opacity=weights[i].toFixed(4);});
       const photo = photos[Number(nearest.item.dataset.photoIndex)];
       gallery.dataset.palette=photo.palette; window.__tarixV6.atmosphere=photo.palette;
-      $('#exhibition-frame').textContent=photo.number;
+      if(visiblePrint!==photo.number){
+        visiblePrint=photo.number;
+        $('#exhibition-frame').textContent=visiblePrint;
+        currentPrint.textContent=photo.title;
+        printMeter.style.setProperty('--print-progress',Number(visiblePrint)/photos.length);
+      }
     }
     sections.forEach(section => {
       const power = clamp(1-Math.abs(section.top+section.height*.25-center)/(innerHeight*2),.25,1);
@@ -295,21 +302,39 @@
     if(!motion.canMove())return;
     finaleGlow.getAnimations().forEach(a=>a.cancel());
     track(finaleGlow.animate([{opacity:0,transform:'scale(.97)'},{opacity:.9,transform:'scale(1)',offset:.24},{opacity:0,transform:'scale(1.04)'}],{duration:1250,easing:'ease-out'}));
+    const period=$('.wrap-period'), cueLine=$('#wrap-scene .wrap-scene-caption');
+    [period,cueLine].forEach(el=>el.getAnimations().filter(a=>a.id==='cut-accent').forEach(a=>a.cancel()));
+    const light=period.animate([{color:'#fef3d9',transform:'translateY(-.045em)'},{color:'',transform:'none'}],{duration:620,easing:'ease-out'});
+    const roll=cueLine.animate([{opacity:.52},{opacity:1,offset:.28},{opacity:1}],{duration:640,easing:'ease-out'});
+    light.id=roll.id='cut-accent';track(light);track(roll);
+
   });
 
   // Small production details; no preview progress bar is exposed without real multi-frame data.
-  $$('.project-visual').forEach(link=>{
-    const focus=document.createElement('span');focus.className='project-focus';focus.setAttribute('aria-hidden','true');link.append(focus);
-    let bounds=null;
-    link.addEventListener('pointerenter',()=>{bounds=link.getBoundingClientRect();});
-    link.addEventListener('pointermove',event=>{
-      if(!fine.matches||!motion.canMove()||event.pointerType!=='mouse')return;
-      bounds ||= link.getBoundingClientRect();
-      link.style.setProperty('--project-fx',`${((clamp((event.clientX-bounds.left)/bounds.width)-.5)*bounds.width*.6).toFixed(1)}px`);
-      link.style.setProperty('--project-fy',`${((clamp((event.clientY-bounds.top)/bounds.height)-.5)*bounds.height*.5).toFixed(1)}px`);
-    },{passive:true});
-    link.addEventListener('pointerleave',()=>{bounds=null;link.style.setProperty('--project-fx','0px');link.style.setProperty('--project-fy','0px');});
+  const cards=$$('.project-card'), visuals=$$('.project-visual'), monitorCue=$('#archive-cue-title');
+  let cued=null,cueMotion=null;
+  function cue(card,animate){
+    if(!card||card===cued||card.hidden)return;
+    cued?.classList.remove('is-cued');cued=card;card.classList.add('is-cued');
+    const number=String(cards.indexOf(card)+1).padStart(2,'0');
+    $('#archive-cue-number').textContent=number;
+    monitorCue.textContent=card.querySelector('h3').textContent.trim();
+    cueMotion?.cancel();
+    if(animate&&motion.canMove())cueMotion=monitorCue.animate([{opacity:.45,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:250,easing:'cubic-bezier(.22,.7,.24,1)'});
+  }
+  cards.forEach(card=>{
+    card.addEventListener('focusin',()=>cue(card,true));
+    card.addEventListener('pointerenter',event=>{if(event.pointerType==='mouse'&&fine.matches)cue(card,true);},{passive:true});
   });
+  document.addEventListener('portfolio:layout',()=>{if(cued?.hidden)cue(cards.find(card=>!card.hidden),false);});
+  cue(cards[0],false);
+  visuals.forEach(link=>{
+    const focus=document.createElement('span');focus.className='project-focus';focus.setAttribute('aria-hidden','true');link.append(focus);
+  });
+  motion.framePointer(visuals,(link,bounds,x,y)=>{
+    link.style.setProperty('--project-fx',`${((clamp((x-bounds.left)/bounds.width)-.5)*bounds.width*.6).toFixed(1)}px`);
+    link.style.setProperty('--project-fy',`${((clamp((y-bounds.top)/bounds.height)-.5)*bounds.height*.5).toFixed(1)}px`);
+  },link=>{link.style.removeProperty('--project-fx');link.style.removeProperty('--project-fy');});
   document.addEventListener('click',event=>{
     const target=event.target.closest('button,a');if(!target||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
     let cue=null;
