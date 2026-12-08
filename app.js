@@ -677,100 +677,84 @@
     measure(); pose(0); sync();
   })();
 
-  // A precise point + eased focus ring. Its animation loop sleeps at rest.
-  // Native cursor is automatically restored for video dialogs, text fields,
-  // reduced motion, touch input, hidden tabs and the master pause switch.
+  // Use the exact supplied SVG, as a small alpha mask. Sample only the
+  // latest physical mouse position per frame; animation stays on the glyph.
   (() => {
-    const cursor = $('#studio-cursor'), point = $('#cursor-point'), label = $('#cursor-label');
-    const mouseAvailable = window.matchMedia('(any-hover: hover) and (any-pointer: fine)');
-    let active = false, raf = 0, last = 0, x = 0, y = 0, tx = 0, ty = 0;
-    let target = null, paintedTarget = null, recheck = false, moved = false;
-    let nativeTarget = null, useNative = false;
-    const nativeControls = 'iframe, dialog, input, textarea, select, [contenteditable="true"]';
+    const cursor = $('#studio-cursor');
+    const mouse = matchMedia('(any-hover: hover) and (any-pointer: fine)');
+    const forced = matchMedia('(forced-colors: active)');
+    const nativeControls = 'iframe,dialog,input,textarea,select,video,canvas,[contenteditable]:not([contenteditable="false"]),[role="slider"],[draggable="true"],:disabled';
+    const darkBackdrops = '#top,#work,#photography,#contact,.discipline-band,.showreel-banner,.site-header:not(.is-scrolled),.preview-build';
+    const colorful = '.contact-card,.project-visual,.photo-open,.portrait-image,.portrait-reel,.primary-button,.button--primary';
+    const supportsMask = CSS.supports('mask-image','url("assets/cursor-vector.svg")') || CSS.supports('-webkit-mask-image','url("assets/cursor-vector.svg")');
+    let artReady = false, art, active = false, frame = 0, target = null, contextual = null, recheck = false, x = 0, y = 0;
+    let lastX = -1, lastY = -1;
     const debug = { active: false, running: false, frames: 0 };
     Object.defineProperty(window, '__tarixCursor', { value: debug, configurable: true });
+    function loadArt() {
+      if (art || !supportsMask || !mouse.matches || forced.matches || motionPreference.matches) return;
+      art = new Image(); art.onload = () => { artReady = true; };
+      art.src = 'assets/cursor-vector.svg';
+    }
+    const allowed = () => artReady && mouse.matches && !forced.matches && canMove();
     function hide() {
-      if (!active && !raf) return;
-      active = false; debug.active = debug.running = false;
-      root.classList.remove('cursor-active');
-      cursor.classList.remove('is-down');
-      if (raf) cancelFrame(raf);
-      raf = 0;
-      target = paintedTarget = nativeTarget = null;
-      recheck = moved = false;
+      if (frame) cancelFrame(frame);
+      if (active) {
+        root.classList.remove('cursor-active');
+        cursor.classList.remove('is-down');
+      }
+      active = debug.active = debug.running = recheck = false;
+      frame = 0; target = contextual = null;
     }
     function paint() {
-      cursor.style.transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
-    }
-    function tick(now) {
-      raf = 0;
-      if (!active || !canMove()) { hide(); return; }
-      if (recheck) {
-        target = document.elementFromPoint(tx, ty);
-        recheck = false;
-        if (!target || target.closest(nativeControls)) { hide(); return; }
-        context(target);
-      } else if (target !== paintedTarget) context(target);
-      if (moved) {
-        point.style.transform = `translate3d(${tx}px,${ty}px,0)`;
-        moved = false;
+      frame = 0; debug.running = false;
+      if (recheck) { target = document.elementFromPoint(x,y); recheck = false; }
+      if (!allowed() || !(target instanceof Element)) { hide(); return; }
+      if (target !== contextual) {
+        if (target.closest(nativeControls)) { hide(); return; }
+        contextual = target;
+        cursor.dataset.contrast = target.closest(colorful) ? 'media' : target.closest(darkBackdrops) ? 'dark' : 'light';
+        cursor.classList.toggle('is-hot',!!target.closest('a,button,summary,[role="button"],[data-cursor]'));
       }
-      const dt = Math.min(42, now - last || 16.7); last = now;
-      const ease = 1 - Math.exp(-dt * .024);
-      x += (tx - x) * ease; y += (ty - y) * ease;
-      const easing = Math.abs(tx - x) + Math.abs(ty - y) > .1;
-      if (easing) {
-        raf = scheduleFrame(tick); debug.running = true;
-      } else { x = tx; y = ty; debug.running = false; }
-      paint(); debug.frames++;
-    }
-    function context(target) {
-      if (!(target instanceof Element)) return;
-      paintedTarget = target;
-      root.classList.toggle('cursor-dark', !!target.closest('.hero, .contact, .discipline-band, .showreel-banner, .project-visual, .site-header:not(.is-scrolled)'));
-      const item = target.closest('a, button, [data-cursor]');
-      const valid = item && !item.disabled;
-      const text = valid ? (item.dataset.cursor || '') : '';
-      cursor.classList.toggle('is-hot', !!valid);
-      cursor.classList.toggle('has-label', !!text);
-      if (label.textContent !== text) label.textContent = text;
+      if (x !== lastX || y !== lastY) {
+        cursor.style.transform = `translate3d(${x}px,${y}px,0)`;
+        lastX = x; lastY = y; debug.frames++;
+      }
+      if (!active) { active = debug.active = true; root.classList.add('cursor-active'); }
     }
     function wake() {
-      if (!raf) { last = performance.now(); raf = scheduleFrame(tick); debug.running = true; }
+      if (!frame) { frame = scheduleFrame(paint); debug.running = true; }
     }
     document.addEventListener('pointermove', event => {
-      if (event.pointerType !== 'mouse' || !mouseAvailable.matches || !canMove()) { hide(); return; }
-      target = event.target;
-      if (target !== nativeTarget) {
-        nativeTarget = target;
-        useNative = target instanceof Element && !!target.closest(nativeControls);
+      if (event.pointerType !== 'mouse' || !allowed()) { if (active || frame) hide(); return; }
+      if (target !== event.target) {
+        target = event.target;
+        // Show the OS cursor immediately on arrival at a native control.
+        if (!(target instanceof Element) || target.closest(nativeControls)) { hide(); return; }
       }
-      if (useNative) { hide(); return; }
-      tx = event.clientX; ty = event.clientY; moved = true;
-      if (!active) {
-        x = tx; y = ty; paint();
-        point.style.transform = `translate3d(${tx}px,${ty}px,0)`;
-        moved = false;
-        active = true; debug.active = true;
-        root.classList.add('cursor-active');
-      }
-      wake();
-    }, { passive: true });
+      x = event.clientX; y = event.clientY; recheck = false;
+      if (active) wake(); else paint();
+    }, { passive:true });
     document.addEventListener('pointerdown', event => {
       if (event.pointerType !== 'mouse') { hide(); return; }
       if (active) cursor.classList.add('is-down');
-    }, { passive: true });
-    document.addEventListener('pointerup', () => cursor.classList.remove('is-down'), { passive: true });
+    }, { passive:true });
+    document.addEventListener('pointerup', () => { if (active) cursor.classList.remove('is-down'); }, { passive:true });
     document.addEventListener('pointercancel', hide);
     document.documentElement.addEventListener('pointerleave', hide);
     window.addEventListener('blur', hide);
     window.addEventListener('pagehide', hide);
     document.addEventListener('keydown', event => { if (event.key === 'Tab') hide(); });
-    function refreshHit() { if (active) { recheck = true; wake(); } }
-    window.addEventListener('scroll', refreshHit, { passive: true });
-    document.addEventListener('portfolio:layout', refreshHit);
-    mouseAvailable.addEventListener('change', hide);
+    function refreshHit() {
+      if (active) { recheck = true; contextual = null; wake(); }
+    }
+    window.addEventListener('scroll',refreshHit,{passive:true});
+    window.addEventListener('resize',refreshHit,{passive:true});
+    document.addEventListener('portfolio:layout',refreshHit);
+    const updatePointer = () => { hide(); loadArt(); };
+    [mouse,forced,motionPreference].forEach(pref => pref.addEventListener('change',updatePointer));
     motionListeners.add(() => { if (!canMove()) hide(); });
+    loadArt();
   })();
 
   // CINEMATIC CHOREOGRAPHY / native scrolling, cached bounds, shared RAF.
@@ -868,15 +852,10 @@
         }
       }
       movingTilts.forEach(state => {
-        if (still) { state.tx = state.ty = 0; state.light = null; }
+        if (still) state.tx = state.ty = 0;
         state.x += (state.tx-state.x)*ease; state.y += (state.ty-state.y)*ease;
         if (Math.abs(state.tx-state.x)+Math.abs(state.ty-state.y)<.015) {
           state.x=state.tx; state.y=state.ty; movingTilts.delete(state);
-        }
-        if (state.light) {
-          setStyle(state.element,'--light-x',`${(state.light.x*100).toFixed(1)}%`);
-          setStyle(state.element,'--light-y',`${(state.light.y*100).toFixed(1)}%`);
-          state.light = null;
         }
         setStyle(state.element,'--tilt-x',`${state.x.toFixed(2)}deg`);
         setStyle(state.element,'--tilt-y',`${state.y.toFixed(2)}deg`);
@@ -914,12 +893,11 @@
         if (!state.rect) state.rect=state.element.getBoundingClientRect();
         const x=(event.clientX-state.rect.left)/state.rect.width,y=(event.clientY-state.rect.top)/state.rect.height;
         state.tx=(.5-y)*6;state.ty=(x-.5)*7;
-        state.light = {x,y};
         movingTilts.add(state);wake();
       },{passive:true});
       state.element.addEventListener('pointerleave',()=>{
         state.tx=state.ty=0;
-        if (state.x || state.y || state.light) movingTilts.add(state);
+        if (state.x || state.y) movingTilts.add(state);
         wake();
       });
     });

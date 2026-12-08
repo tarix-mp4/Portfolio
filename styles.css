@@ -897,25 +897,52 @@ html.motion-paused .sculpture-fallback, html.page-hidden .sculpture-fallback, ht
 .camera-rig.is-flashing .strobe-light { animation: strobe-pop .4s ease-out both; }
 @keyframes camera-pop { 0% { opacity: 0; } 8% { opacity: .88; } 100% { opacity: 0; } }
 @keyframes strobe-pop { 0% { opacity: 0; } 8%, 19% { opacity: 1; } 100% { opacity: 0; } }
-/* Cursor enhancement is opt-in via actual mouse movement. No cursor:none until
-   the handler is alive. It yields to native dialogs, text inputs and touch. */
-.studio-cursor, .cursor-point { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 999; opacity: 0; display: none; }
-.studio-cursor { width: 64px; height: 64px; margin: -32px 0 0 -32px; color: #3b3540; }
-.cursor-ring { position: absolute; left: 14px; top: 14px; width: 36px; height: 36px; border: 1px solid currentColor; border-radius: 50%; opacity: .72; transform: scale(1); transition: transform .25s var(--ease), opacity .25s; }
-.cursor-ring i { display: block; position: absolute; background: currentColor; opacity: .7; }
-.cursor-ring i:nth-child(1), .cursor-ring i:nth-child(2) { width: 4px; height: 1px; top: calc(50% - .5px); }
-.cursor-ring i:nth-child(1) { left: -6px; }.cursor-ring i:nth-child(2) { right: -6px; }
-.cursor-ring i:nth-child(3), .cursor-ring i:nth-child(4) { height: 4px; width: 1px; left: calc(50% - .5px); }
-.cursor-ring i:nth-child(3) { top: -6px; }.cursor-ring i:nth-child(4) { bottom: -6px; }
-.cursor-label { display: grid; position: absolute; inset: 0; place-items: center; font: 500 8px/1 ui-monospace, 'Courier New', monospace; letter-spacing: .06em; opacity: 0; transition: opacity .2s; }
-.cursor-point { width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px; border-radius: 50%; background: #3b3540; }
-.cursor-active .studio-cursor, .cursor-active .cursor-point { opacity: 1; display: block; }
-.cursor-active, .cursor-active a, .cursor-active button, .cursor-active canvas { cursor: none; }
-.studio-cursor.is-hot .cursor-ring { transform: scale(1.55); opacity: .9; }
-.studio-cursor.has-label .cursor-label { opacity: 1; }
-.cursor-active:has(.studio-cursor.has-label) .cursor-point { opacity: 0; }
-.studio-cursor.is-down .cursor-ring { transform: scale(.8); }
-.studio-cursor.is-down.has-label .cursor-ring { transform: scale(1.35); }
+/* SVG coordinates (88,154) / (736,920) put the rounded tip on the
+   pointer. The glyph scales about that tip; the outer position never eases. */
+.studio-cursor {
+  --tip-x: 2.9891px;
+  --tip-y: 5.231px;
+  position: fixed;
+  z-index: 999;
+  top: 0;
+  left: 0;
+  width: 25px;
+  height: 31.25px;
+  margin: calc(-1 * var(--tip-y)) 0 0 calc(-1 * var(--tip-x));
+  color: #000;
+  --cursor-edge: #fff8edc0;
+  opacity: .64;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 110ms ease-out;
+}
+.studio-cursor[data-contrast="dark"] { color: #f6e1b2; --cursor-edge: #1b1423; }
+.studio-cursor[data-contrast="media"] { color: #fff0cf; --cursor-edge: #231526e8; }
+.cursor-mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: scale(1);
+  transform-origin: var(--tip-x) var(--tip-y);
+  transition: transform 155ms cubic-bezier(.2,.75,.32,1);
+  filter: drop-shadow(0 0 .66px var(--cursor-edge)) drop-shadow(0 0 .36px var(--cursor-edge));
+}
+.cursor-glyph {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: currentColor;
+  -webkit-mask: url("assets/cursor-vector.svg") center / 100% 100% no-repeat;
+  mask: url("assets/cursor-vector.svg") center / 100% 100% no-repeat;
+  mask-mode: alpha;
+}
+@media (any-hover:hover) and (any-pointer:fine) and (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  html.cursor-active .studio-cursor { opacity: 1; visibility: visible; }
+  html.cursor-active, html.cursor-active body,
+  html.cursor-active :is(a,button,summary,[role="button"],[data-cursor]) { cursor: none; }
+  .studio-cursor.is-hot .cursor-mark { transform: scale(1.105); }
+  .studio-cursor.is-down .cursor-mark { transform: scale(.89); }
+}
 html.motion-paused .recording-light, html.page-hidden .recording-light, html.screening .recording-light { animation-play-state: paused; }
 html.motion-paused .camera-flash, html.page-hidden .camera-flash, html.screening .camera-flash,
 html.motion-paused .strobe-light, html.page-hidden .strobe-light, html.screening .strobe-light { animation: none !important; opacity: 0; }
@@ -986,15 +1013,8 @@ html.motion-paused .strobe-light, html.page-hidden .strobe-light, html.screening
   .studio-prop--ae { --prop-size: 57px; }
   .studio-prop--camera { --prop-size: 93px; }
 }
-@media (any-hover: none), (prefers-reduced-motion: reduce) {
-  .studio-cursor, .cursor-point { display: none !important; }
-}
 @media (prefers-reduced-motion: reduce) {
   .recording-light { animation: none; }
   .camera-flash, .strobe-light { display: none !important; }
 }
-@media print { .studio-stage, .scene-scrub, .recording-hud, .studio-cursor, .cursor-point { display: none !important; } }
-
-/* Contrast is context-aware; no fullscreen blend surface follows the cursor. */
-.cursor-dark .studio-cursor { color: #f1d6a4; }
-.cursor-dark .cursor-point { background: #f1d6a4; }
+@media print { .studio-stage, .scene-scrub, .recording-hud, .studio-cursor { display: none !important; } }

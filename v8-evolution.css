@@ -129,81 +129,120 @@ html.motion-ready .hero-intro::before { animation: open-rule .78s .28s cubic-bez
   .hero-intro::before { width: .85em; margin-inline-end: .45em; }
 }
 
-/* Dark cards open like an iris. The colors themselves are the V7 palette,
-   on a painted layer: the reveal and drift don't interpolate gradient stops. */
+/* One stationary paint layer per card. Its feathered alpha image grows from
+   the exact center. Only the card itself draws a border. */
 .contact-card {
-  isolation:isolate;
-  --brand-duration:680ms;
-  --brand-ease:cubic-bezier(.32,.12,.22,1);
-  --brand-alpha:0;
-  --brand-zoom:.96;
-  --brand-drift:-2%;
-  --iris:0%;
+  isolation: isolate;
+  --brand-alpha: 0;
+  --brand-size: 0%;
+  --brand-time: 550ms;
+  --brand-ease: cubic-bezier(.38,.08,.30,1);
+  --brand-ink: #f9e9d1;
+  --icon-angle: -6deg;
 }
 .contact-card:is(:focus-visible,:active,.is-pressed) {
-  --brand-alpha:1;--brand-zoom:1.02;--brand-drift:1.4%;--iris:147%;
+  --brand-alpha: 1;
+  --brand-size: 288%;
+  --brand-time: 760ms;
+  border-color: #e9d2ae68;
 }
 @media (hover:hover) and (pointer:fine) {
-  .contact-card:hover {--brand-alpha:1;--brand-zoom:1.02;--brand-drift:1.4%;--iris:147%}
+  .contact-card:hover {
+    --brand-alpha: 1;
+    --brand-size: 288%;
+    --brand-time: 760ms;
+    border-color: #e9d2ae68;
+  }
 }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) { overflow:hidden }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::before {
-  inset:-7%;
-  opacity:var(--brand-alpha);
-  clip-path:circle(var(--iris) at 22% 76%);
-  transform:translate3d(var(--brand-drift),0,0) scale(var(--brand-zoom));
-  transition:clip-path var(--brand-duration) var(--brand-ease),
-    opacity calc(var(--brand-duration) - 65ms) var(--brand-ease),
-    transform calc(var(--brand-duration) + 175ms) var(--brand-ease);
+.contact-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  opacity: var(--brand-alpha);
+  background: var(--brand-paint);
+  --brand-feather: radial-gradient(ellipse closest-side at 50% 50%,
+    #000 50%, #000000f4 57%, #000000cb 65%, #00000087 75%,
+    #00000040 85%, #00000012 94%, #0000 100%);
+  -webkit-mask-image: var(--brand-feather);
+  mask-image: var(--brand-feather);
+  -webkit-mask-size: var(--brand-size) var(--brand-size);
+  mask-size: var(--brand-size) var(--brand-size);
+  -webkit-mask-position: 50% 50%;
+  mask-position: 50% 50%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  transition: -webkit-mask-size var(--brand-time) var(--brand-ease),
+    mask-size var(--brand-time) var(--brand-ease),
+    opacity var(--brand-time) var(--brand-ease);
 }
-.contact-card--instagram::before {
-  background:
+.contact-card--instagram {
+  --brand-ink: #fff7ff;
+  --brand-paint:
     linear-gradient(85deg,#10061d58,#10061d14 55%,transparent),
     radial-gradient(ellipse at -10% -20%,#273feab3,transparent 65%),
     radial-gradient(ellipse at 107% 110%,#ffcf65 0%,#ff9245 24%,transparent 63%),
     radial-gradient(ellipse at -9% 106%,#fa545b 0%,#d92579 46%,transparent 81%),
     linear-gradient(135deg,#3230a1,#832ec3 42%,#d52385 72%,#fa6e42);
 }
-.contact-card--whatsapp::before {
-  background:
-    radial-gradient(ellipse 78% 100% at 98% 2%,#42d975b0,transparent 69%),
-    linear-gradient(132deg,#086945 6%,#087a4a 54%,#055335);
+.contact-card--whatsapp {
+  --brand-ink: #f2fff7;
+  --icon-angle: 8deg;
+  --brand-paint:
+    radial-gradient(ellipse 86% 100% at 100% 0%,#3ddb78b8,transparent 77%),
+    linear-gradient(132deg,#086448 6%,#087d4f 55%,#064833);
 }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::after {
-  content:"";position:absolute;z-index:0;inset:-14%;pointer-events:none;
-  opacity:calc(var(--brand-alpha)*.43);
-  transform:translate3d(calc(-28% + var(--brand-drift)*9),0,0);
-  background:linear-gradient(111deg,transparent 29%, #fff0d621 46%, #fff0d635 50%, transparent 61%);
-  transition:opacity var(--brand-duration) ease, transform 920ms var(--brand-ease);
+.contact-card--email {
+  --brand-paint:
+    radial-gradient(ellipse at 72% 22%,#a4773350,transparent 74%),
+    linear-gradient(140deg,#413127,#2b2529 64%,#201f2b);
 }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-top > span:last-child { background:none; }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) :is(.contact-card-top,.contact-card-detail,strong) {
-  text-shadow:0 1px 4px #17092350;
+.contact-card--call {
+  --brand-ink: #deeff3;
+  --icon-angle: 8deg;
+  --brand-paint:
+    radial-gradient(ellipse at 78% 19%,#5782995e,transparent 71%),
+    linear-gradient(138deg,#243749,#1b2636 61%,#171d2c);
 }
-.contact-card--email { --line-accent:#ffdaa0; }
-.contact-card--phone { --line-accent:#9edce9; }
-.contact-card:is(.contact-card--email,.contact-card--phone)::after {
-  content:"";position:absolute;pointer-events:none;inset:auto 0 0;height:1px;
-  opacity:var(--brand-alpha);background:linear-gradient(90deg,transparent,var(--line-accent),transparent);
-  transform:scaleX(calc(.24 + var(--brand-alpha)*.76));transform-origin:20% 50%;
-  transition:transform 540ms var(--brand-ease),opacity 380ms ease;
+.contact-card .contact-card-top,
+.contact-card .contact-card-detail {
+  color: color-mix(in srgb,#c3b9ab,var(--brand-ink) calc(var(--brand-alpha)*100%));
+  text-shadow: 0 1px 4px #17092354;
+  transition: color 240ms ease;
 }
+.contact-card .contact-card-top > span:last-child {
+  transform: translate(calc(2px * var(--brand-alpha)),calc(-2px * var(--brand-alpha)));
+}
+.contact-card .contact-card-icon,
+.contact-card .contact-card-top > span:last-child {
+  color: color-mix(in srgb,#d6c29d,var(--brand-ink) calc(var(--brand-alpha)*100%));
+  transition: color 240ms ease,transform 380ms var(--brand-ease);
+}
+.contact-card :is(.contact-card-top > span:last-child,strong) { text-shadow: 0 1px 4px #17092354; }
 .contact-card .contact-card-icon svg {
-  transform:translateY(calc(-2px * var(--brand-alpha))) rotate(calc(-5deg * var(--brand-alpha)));
-  transition:transform 450ms var(--brand-ease);
+  transform: translateY(calc(-2px * var(--brand-alpha))) rotate(calc(var(--icon-angle) * var(--brand-alpha)));
+  transition: transform 430ms var(--brand-ease);
 }
-.contact-card--email .envelope-flap { transform-origin:50% 30%;transform:scaleY(calc(1 - var(--brand-alpha)*.32));transition:transform .45s var(--brand-ease); }
-.contact-card--phone .contact-card-icon svg {transform:rotate(calc(8deg * var(--brand-alpha)));}
+.contact-card--email .envelope-flap {
+  transform-origin: 50% 30%;
+  transform: scaleY(calc(1 - var(--brand-alpha)*.32));
+  transition: transform 430ms var(--brand-ease);
+}
+.contact-card:focus-visible { outline: 2px solid #f4eee3; outline-offset: 4px; }
 @media (hover:none),(pointer:coarse) {
-  .contact-card:is(:active,.is-pressed) {--brand-duration:260ms}
+  .contact-card:is(:active,.is-pressed) { --brand-time: 260ms; }
 }
-html.motion-paused .contact-card::before,html.motion-paused .contact-card::after,
-html.motion-paused .contact-card-icon svg,html.motion-paused .envelope-flap {transition:none}
+html.motion-paused .contact-card::before,
+html.motion-paused .contact-card :is(.contact-card-top,.contact-card-top > span:last-child,.contact-card-detail,.contact-card-icon,svg,.envelope-flap) {
+  transition: none;
+}
 @media (prefers-reduced-motion:reduce) {
-  .contact-card::before,.contact-card::after,.contact-card-icon svg,.envelope-flap {transition:none!important}
+  .contact-card::before,
+  .contact-card :is(.contact-card-top,.contact-card-top > span:last-child,.contact-card-detail,.contact-card-icon,svg,.envelope-flap) { transition:none; }
 }
-@media (forced-colors:active) {
-  .contact-card::before,.contact-card::after {display:none!important}
+@media (forced-colors:active), print {
+  .contact-card::before { display: none; }
 }
 
 html.motion-paused :is(.stage-gate,.hero-intro)::before,html.motion-paused .stage-gate{animation:none}
