@@ -11,36 +11,35 @@
   --gel-ink: #ffbd9d;
   --gel-reflection: #ff6e5495;
 }
+/* All three washes reach exactly zero inside the paint layer. Its
+   translation never moves a colored edge into the studio's paint bounds. */
 .hero-art .studio-light-plane {
-  inset: -10% -10% -12%;
+  inset: -4% -4% -3%;
+  mask-image: none;
+  -webkit-mask-image: none;
   background:
-    radial-gradient(ellipse 33% 44% at 45% 34%, #e4b56e43, #70502c20 52%, transparent 100%),
-    radial-gradient(ellipse 46% 57% at 54% 68%, #22162e66, transparent 80%);
-  mask-image: radial-gradient(ellipse at 52% 49%, #000 39%, #0008 65%, transparent 89%);
-  -webkit-mask-image: radial-gradient(ellipse at 52% 49%, #000 39%, #0008 65%, transparent 89%);
+    radial-gradient(ellipse 37% 43% at 48% 48%, #c49a5d49, #94663e26 37%, #85563912 64%, #85563906 83%, transparent 100%),
+    radial-gradient(ellipse 38% 39% at 56% 56%, #49326940, #442e5c15 42%, #38244807 72%, transparent 100%);
 }
 .studio-light-plane::before, .studio-light-plane::after {
-  position: absolute;
-  inset: 0;
-  content: "";
-  transition: opacity .76s cubic-bezier(.32,.05,.25,1);
+  position:absolute; inset:0; content:""; transition:opacity .9s cubic-bezier(.32,.05,.25,1);
 }
 .studio-light-plane::before {
-  opacity: .52;
+  opacity:.30;
   background:
-    radial-gradient(ellipse 38% 54% at 69% 40%, #7848bc92, #532f733d 55%, transparent 100%),
-    radial-gradient(ellipse 31% 36% at 53% 71%, #c778f14b, transparent 94%);
+    radial-gradient(ellipse 33% 40% at 56% 45%, #764bc887, #6741a13b 37%, #52358313 64%, #44276b06 81%, transparent 100%),
+    radial-gradient(ellipse 30% 32% at 53% 59%, #aa64ce3d, #8448aa17 51%, transparent 100%);
 }
 .studio-light-plane::after {
-  opacity: .30;
+  opacity:.14;
   background:
-    radial-gradient(ellipse 50% 49% at 65% 57%, #c240528f, transparent 94%),
-    radial-gradient(ellipse 30% 48% at 38% 64%, #eb853c80, transparent 100%);
+    radial-gradient(ellipse 38% 38% at 52% 52%, #b638555f, #a52c4f28 43%, #7f264111 69%, #691d3507 85%, transparent 100%),
+    radial-gradient(ellipse 26% 35% at 46% 54%, #de784a56, #aa4b3716 55%, transparent 100%);
 }
 .hero-art[data-grade=violet] .studio-light-plane::before,
-.hero-art[data-grade=ember] .studio-light-plane::after { opacity: 1; }
+.hero-art:is([data-grade=ember],[data-grade=red]) .studio-light-plane::after { opacity:1; }
 .hero-art[data-grade=violet] .studio-light-plane::after,
-.hero-art[data-grade=ember] .studio-light-plane::before { opacity: .12; }
+.hero-art:is([data-grade=ember],[data-grade=red]) .studio-light-plane::before { opacity:.12; }
 /* Apply color to reflected light on the original fallback, not to the poster itself. */
 .hero-art.is-poster-lighting .sculpture-fallback::after {
   background:radial-gradient(ellipse 38% 56% at var(--rim-x,77%) 49%,var(--gel-reflection),transparent 90%),
