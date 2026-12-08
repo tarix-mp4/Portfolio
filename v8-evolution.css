@@ -129,71 +129,87 @@ html.motion-ready .hero-intro::before { animation: open-rule .78s .28s cubic-bez
   .hero-intro::before { width: .85em; margin-inline-end: .45em; }
 }
 
-/* The gradient and narrow glint are prepainted layers. Only opacity and
-   transform move; there is no per-frame gradient interpolation or filter. */
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) {
-  overflow: hidden;
-  --brand-fade: .7s;
-  --brand-ease: cubic-bezier(.37,.08,.23,1);
+/* Dark cards open like an iris. The colors themselves are the V7 palette,
+   on a painted layer: the reveal and drift don't interpolate gradient stops. */
+.contact-card {
+  isolation:isolate;
+  --brand-duration:680ms;
+  --brand-ease:cubic-bezier(.32,.12,.22,1);
+  --brand-alpha:0;
+  --brand-zoom:.96;
+  --brand-drift:-2%;
+  --iris:0%;
 }
+.contact-card:is(:focus-visible,:active,.is-pressed) {
+  --brand-alpha:1;--brand-zoom:1.02;--brand-drift:1.4%;--iris:147%;
+}
+@media (hover:hover) and (pointer:fine) {
+  .contact-card:hover {--brand-alpha:1;--brand-zoom:1.02;--brand-drift:1.4%;--iris:147%}
+}
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) { overflow:hidden }
 .contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::before {
-  inset: -13%;
-  transform: translate3d(-4%,4%,0) scale(.95) rotate(-5deg);
-  transition: opacity var(--brand-fade) var(--brand-ease), transform .95s var(--brand-ease);
+  inset:-7%;
+  opacity:var(--brand-alpha);
+  clip-path:circle(var(--iris) at 22% 76%);
+  transform:translate3d(var(--brand-drift),0,0) scale(var(--brand-zoom));
+  transition:clip-path var(--brand-duration) var(--brand-ease),
+    opacity calc(var(--brand-duration) - 65ms) var(--brand-ease),
+    transform calc(var(--brand-duration) + 175ms) var(--brand-ease);
 }
 .contact-card--instagram::before {
   background:
-    linear-gradient(0deg,#1a102fc0 0%,#1a103b72 31%,transparent 71%),
-    radial-gradient(ellipse 64% 58% at 93% 22%,#ffd273 0%,#fa8d4d 27%,#de3c6575 57%,transparent 92%),
-    radial-gradient(ellipse 67% 60% at 86% 65%,#f14f89 4%,#d8188e 35%,transparent 92%),
-    radial-gradient(ellipse 67% 63% at 6% 4%,#484fe6 0%,#5b2eb7 49%,transparent 95%),
-    linear-gradient(136deg,#42318d 9%,#6c2596 38%,#b62272 74%,#e55a4a);
+    linear-gradient(85deg,#10061d58,#10061d14 55%,transparent),
+    radial-gradient(ellipse at -10% -20%,#273feab3,transparent 65%),
+    radial-gradient(ellipse at 107% 110%,#ffcf65 0%,#ff9245 24%,transparent 63%),
+    radial-gradient(ellipse at -9% 106%,#fa545b 0%,#d92579 46%,transparent 81%),
+    linear-gradient(135deg,#3230a1,#832ec3 42%,#d52385 72%,#fa6e42);
 }
 .contact-card--whatsapp::before {
   background:
-    linear-gradient(0deg,#082821bb 1%,#07372b5c 39%,transparent 76%),
-    radial-gradient(ellipse 93% 84% at 92% 14%,#60e589 0%,#27bd71 26%,transparent 76%),
-    linear-gradient(132deg,#075544 6%,#087448 69%,#138f63);
+    radial-gradient(ellipse 78% 100% at 98% 2%,#42d975b0,transparent 69%),
+    linear-gradient(132deg,#086945 6%,#087a4a 54%,#055335);
 }
 .contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::after {
-  content:"";
-  position:absolute;
-  z-index:0;
-  inset:-18%;
-  pointer-events:none;
-  background:linear-gradient(117deg,transparent 25%,#fff2dc00 36%,#fff2dc37 51%,#fff2dc00 65%,transparent 72%);
-  opacity:0;
-  transform:translate3d(-31%,9%,0);
-  transition:opacity .72s ease, transform 1s var(--brand-ease);
+  content:"";position:absolute;z-index:0;inset:-14%;pointer-events:none;
+  opacity:calc(var(--brand-alpha)*.43);
+  transform:translate3d(calc(-28% + var(--brand-drift)*9),0,0);
+  background:linear-gradient(111deg,transparent 29%, #fff0d621 46%, #fff0d635 50%, transparent 61%);
+  transition:opacity var(--brand-duration) ease, transform 920ms var(--brand-ease);
 }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp):is(:focus-visible,:active,.is-pressed)::before { transform:translate3d(4%,-3%,0) scale(1.05) rotate(3deg); }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp):is(:focus-visible,:active,.is-pressed)::after { opacity:.54; transform:translate3d(19%,-6%,0); }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-icon svg { transition:transform .56s var(--brand-ease); }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp):is(:focus-visible,:active,.is-pressed) .contact-card-icon svg { transform:translateY(-3px) rotate(-5deg); }
-@media (hover:hover) {
-  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp):hover::before { transform:translate3d(4%,-3%,0) scale(1.05) rotate(3deg); }
-  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp):hover::after { opacity:.54; transform:translate3d(19%,-6%,0); }
-  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp):hover .contact-card-icon svg { transform:translateY(-3px) rotate(-5deg); }
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-top > span:last-child { background:none; }
+.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) :is(.contact-card-top,.contact-card-detail,strong) {
+  text-shadow:0 1px 4px #17092350;
 }
-/* Stop very bright areas from colliding with the compact white top labels. */
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-top { text-shadow:0 1px 3px #130924; }
-.contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-top > span:last-child { background:#160f235e; }
-html.motion-paused .stage-gate, html.motion-paused .hero-intro::before { animation:none; }
-html.motion-paused .studio-light-plane::before, html.motion-paused .studio-light-plane::after,
-html.motion-paused .stage-gate, html.motion-paused .studio-grade button,
-html.motion-paused .contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::after,
-html.motion-paused .contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-icon svg { transition:none; }
+.contact-card--email { --line-accent:#ffdaa0; }
+.contact-card--phone { --line-accent:#9edce9; }
+.contact-card:is(.contact-card--email,.contact-card--phone)::after {
+  content:"";position:absolute;pointer-events:none;inset:auto 0 0;height:1px;
+  opacity:var(--brand-alpha);background:linear-gradient(90deg,transparent,var(--line-accent),transparent);
+  transform:scaleX(calc(.24 + var(--brand-alpha)*.76));transform-origin:20% 50%;
+  transition:transform 540ms var(--brand-ease),opacity 380ms ease;
+}
+.contact-card .contact-card-icon svg {
+  transform:translateY(calc(-2px * var(--brand-alpha))) rotate(calc(-5deg * var(--brand-alpha)));
+  transition:transform 450ms var(--brand-ease);
+}
+.contact-card--email .envelope-flap { transform-origin:50% 30%;transform:scaleY(calc(1 - var(--brand-alpha)*.32));transition:transform .45s var(--brand-ease); }
+.contact-card--phone .contact-card-icon svg {transform:rotate(calc(8deg * var(--brand-alpha)));}
+@media (hover:none),(pointer:coarse) {
+  .contact-card:is(:active,.is-pressed) {--brand-duration:260ms}
+}
+html.motion-paused .contact-card::before,html.motion-paused .contact-card::after,
+html.motion-paused .contact-card-icon svg,html.motion-paused .envelope-flap {transition:none}
 @media (prefers-reduced-motion:reduce) {
-  .stage-gate,.hero-intro::before { animation:none!important; }
-  .studio-light-plane::before,.studio-light-plane::after,.stage-gate,.studio-grade button,
-  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::after,
-  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp) .contact-card-icon svg { transition:none; }
+  .contact-card::before,.contact-card::after,.contact-card-icon svg,.envelope-flap {transition:none!important}
 }
 @media (forced-colors:active) {
-  .studio-light-plane,.stage-gate,
-  .contact-card:is(.contact-card--instagram,.contact-card--whatsapp)::after { display:none; }
-  .studio-grade button[aria-pressed=true] { border-color:Highlight; }
+  .contact-card::before,.contact-card::after {display:none!important}
 }
+
+html.motion-paused :is(.stage-gate,.hero-intro)::before,html.motion-paused .stage-gate{animation:none}
+html.motion-paused .studio-light-plane::before,html.motion-paused .studio-light-plane::after,html.motion-paused .studio-grade button{transition:none}
+@media(prefers-reduced-motion:reduce){.stage-gate,.hero-intro::before{animation:none!important}.studio-light-plane::before,.studio-light-plane::after,.studio-grade button,.stage-gate{transition:none}}
+@media(forced-colors:active){.studio-light-plane,.stage-gate{display:none}.studio-grade button[aria-pressed=true]{border-color:Highlight}}
 
 /* Only the isolated review builder includes this link to its source revision. */
 .preview-build {
