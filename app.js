@@ -169,13 +169,14 @@
     video.removeAttribute("src");
     video.load();
   }
-  function showProject(key, trigger) {
+  function showProject(key, trigger, autoplay = true) {
     const project = projectData[key];
-    if (!project || typeof dialog.showModal !== 'function') return false;
+    if (!Object.hasOwn(projectData, key) || typeof dialog.showModal !== 'function' || (!dialog.open && $('dialog[open]'))) return false;
     currentProject = key;
     if (trigger) returnFocus = trigger;
     const vertical = project.ratio === '9:16';
     dialog.classList.toggle('is-vertical', vertical);
+    dialog.dataset.project = key;
     $('#dialog-format').textContent = project.format || 'Showreel / 2026';
     $('#dialog-role').textContent = project.role;
     $('#dialog-title').textContent = project.title;
@@ -191,6 +192,9 @@
     }));
     stopCurrentVideo();
     const fallback = $('#video-fallback');
+    const alternate = $('#video-alternate');
+    alternate.hidden = true;
+    alternate.href = project.id ? 'https://www.youtube.com/watch?v=' + project.id : '#';
     let nativeVideo = null;
     if (project.nativeSrc) {
       nativeVideo = document.createElement('video');
@@ -202,6 +206,15 @@
       nativeVideo.setAttribute('aria-label', `${project.title} - video player`);
       nativeVideo.tabIndex = 0;
       nativeVideo.src = project.nativeSrc;
+      nativeVideo.addEventListener('error', () => {
+        if (nativeVideo !== videoMount.firstElementChild || !dialog.open) return;
+        if (project.id) alternate.hidden = false;
+        document.dispatchEvent(new CustomEvent('portfolio:media-error', { detail: { key, video: nativeVideo } }));
+      });
+      nativeVideo.addEventListener('playing', () => {
+        if (nativeVideo !== videoMount.firstElementChild || !dialog.open) return;
+        document.dispatchEvent(new CustomEvent('portfolio:media-playing', { detail: { key } }));
+      });
       videoMount.replaceChildren(nativeVideo);
       fallback.href = project.nativeSrc;
       fallback.firstChild.textContent = 'Video not loading? Open MP4 ';
@@ -209,7 +222,7 @@
       const watchUrl = `https://www.youtube.com/watch?v=${project.id}`;
       $('#video-fallback').href = watchUrl;
       const iframe = document.createElement('iframe');
-      const params = new URLSearchParams({ autoplay: '1', playsinline: '1', rel: '0' });
+      const params = new URLSearchParams({ autoplay: autoplay ? '1' : '0', playsinline: '1', rel: '0' });
       // An HTTPS origin is available on deployment, but not for file:// previews.
       if (/^https?:$/.test(location.protocol)) params.set('origin', location.origin);
       const embedHost = key === 'showreel' ? 'https://www.youtube.com' : 'https://www.youtube-nocookie.com';
@@ -235,22 +248,65 @@
     }
     dialog.scrollTop = 0;
     // Playback follows this intentional click; controls remain usable if blocked.
-    if (nativeVideo) nativeVideo.play().catch(() => {});
+    document.dispatchEvent(new CustomEvent('portfolio:project', { detail: { key, project, video: nativeVideo } }));
+    if (nativeVideo && autoplay) nativeVideo.play().catch(() => {});
     return true;
   }
+  const projectHash = key => '#project/' + key;
+  function routeKey() {
+    const route = /^#project\/([a-z0-9-]+)$/.exec(location.hash);
+    return route && Object.hasOwn(projectData, route[1]) ? route[1] : null;
+  }
+  function openProject(key, options = {}) {
+    const wasOpen = dialog.open;
+    const keyBefore = routeKey();
+    if (!showProject(key, options.trigger, options.autoplay !== false)) return false;
+    if (!options.historyDriven && location.hash !== projectHash(key)) {
+      const replaced = wasOpen && keyBefore;
+      const state = replaced ? history.state : { ...history.state, tarixScreening: true };
+      try { history[replaced ? 'replaceState' : 'pushState'](state, '', projectHash(key)); }
+      catch (_) { /* File URLs still keep the actual player accessible. */ }
+    }
+    return true;
+  }
+  function syncProjectRoute() {
+    const key = routeKey();
+    if (key && (!dialog.open || currentProject !== key)) {
+      openProject(key, { historyDriven: true, autoplay: false });
+    } else if (!key && dialog.open) dialog.close();
+  }
+  window.addEventListener('popstate', syncProjectRoute);
+  window.addEventListener('hashchange', syncProjectRoute);
+  document.addEventListener('DOMContentLoaded', syncProjectRoute, { once: true });
+  Object.defineProperty(window, 'tarixScreening', { value: Object.freeze({
+    open: openProject, close: () => { if (dialog.open) dialog.close(); },
+    get key() { return dialog.open ? currentProject : null; },
+    url(key) { return new URL(projectHash(key), location.href).href; },
+    projects: projectData, order: projectOrder,
+  }) });
   $$('.js-video').forEach(link => link.addEventListener('click', event => {
     // Preserve open-in-new-tab and modified-link behavior.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    if (showProject(link.dataset.project, link)) event.preventDefault();
+    if (openProject(link.dataset.project, {trigger:link})) event.preventDefault();
   }));
   $('#dialog-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
+    // Native close events are queued. An older close cannot unload a newly opened clip.
+    if (dialog.open) return;
     stopCurrentVideo();
     videoMount.replaceChildren();
-    document.body.classList.remove('dialog-open');
-    root.classList.remove('screening');
+    if (!$('dialog[open]')) {
+      document.body.classList.remove('dialog-open'); root.classList.remove('screening');
+    }
     broadcastMotion();
     if (returnFocus && document.contains(returnFocus)) returnFocus.focus({ preventScroll: true });
+    returnFocus = null;
+    const key = routeKey();
+    if (key) {
+      if (history.state?.tarixScreening) history.back();
+      else history.replaceState(history.state, '', key === 'showreel' ? '#hero-reel' : '#work');
+    }
+    document.dispatchEvent(new Event('portfolio:project-close'));
   });
   dialog.addEventListener('click', event => {
     if (event.target !== dialog) return;
@@ -259,7 +315,9 @@
   });
   function stepProject(direction) {
     const index = (projectOrder.indexOf(currentProject) + direction + projectOrder.length) % projectOrder.length;
-    showProject(projectOrder[index]);
+    if (dialog.dataset.reel === 'active') {
+      document.dispatchEvent(new CustomEvent('portfolio:reel-step', { detail: direction }));
+    } else openProject(projectOrder[index]);
   }
   $('#prev-project').addEventListener('click', () => stepProject(-1));
   $('#next-project').addEventListener('click', () => stepProject(1));

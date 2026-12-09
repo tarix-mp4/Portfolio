@@ -78,6 +78,8 @@
       if (i === requestedIndex) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current');
     });
     debug.viewerIndex = requestedIndex;
+    photoDialog.dataset.print = photo.number; photoDialog.dataset.grade = photo.palette;
+    document.dispatchEvent(new CustomEvent('portfolio:photo', {detail:{index:requestedIndex, photo}}));
     viewerImage.getAnimations().forEach(animation => animation.cancel());
     if (motion.motionAllowed() && !outgoing) viewerImage.animate([{opacity:.45,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:310,easing:'ease-out'});
     if (!dataSaver) {
@@ -99,9 +101,22 @@
     });
   });
   $('#photo-close').addEventListener('click', () => photoDialog.close());
+  const fullPrint = $('#v9-full-print');
+  fullPrint.addEventListener('click', () => {
+    const expanding = photoDialog.classList.toggle('v9-full-print');
+    fullPrint.setAttribute('aria-pressed', String(expanding));
+    fullPrint.textContent = expanding ? 'Show strip' : 'Full print';
+    playSound('ui');
+  });
+  photoDialog.addEventListener('close', () => {
+    if (photoDialog.open) return;
+    photoDialog.classList.remove('v9-full-print');
+    fullPrint.setAttribute('aria-pressed', 'false'); fullPrint.textContent = 'Full print';
+  });
   $('#photo-prev').addEventListener('click', () => stepPhoto(-1));
   $('#photo-next').addEventListener('click', () => stepPhoto(1));
   photoDialog.addEventListener('close', () => {
+    if (photoDialog.open) return;
     loadToken++; swipe = null; currentPrint=-1;discardOutgoing();viewerImage.removeAttribute('src');viewerImage.getAnimations().forEach(a => a.cancel());
     if (!$('#project-dialog').open) { root.classList.remove('screening'); document.body.classList.remove('dialog-open'); }
     motion.notify();
