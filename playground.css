@@ -196,3 +196,48 @@ html.motion-paused .v9-darkroom-lights i { transition: none; }
 @media (max-width: 400px) {
   .photo-dialog .viewer-chapter>span { display: block; margin-left: 0; }
 }
+/* Lighting desk: controls stay out of the sculpture's pointer hit area. */
+.v9-studio-light { position: relative; color: #f1dfc0; }
+.art-topline:has(.v9-studio-light[open]) { z-index: 31; }
+.v9-studio-light summary { list-style: none; cursor: pointer; min-height: 33px; padding-inline: .47rem; font-size: .66rem; }
+.v9-studio-light summary::-webkit-details-marker { display: none; }
+.v9-studio-light summary svg { width: 14px; height: 14px; }
+.v9-studio-light[open] summary { background: #34243b; color: #ffeed0; border-color: #e6c6889c; }
+.v9-lamp-panel {
+  position: absolute; inset: 100% auto auto 0; width: min(216px, 72vw); padding: .76rem;
+  border: 1px solid #e6c68883; background: #151322fa; box-shadow: 0 14px 30px #05030c70;
+  display: grid; gap: .24rem;
+}
+.v9-lamp-panel label { display: flex; justify-content: space-between; font: .72rem/1.3 var(--v9-mono); margin-top: .13rem; }
+.v9-lamp-panel input { width: 100%; margin: 0; accent-color: #e6c688; }
+.v9-lamp-panel output { color: #eac88d; }
+.v9-lamp-panel button { margin-top: .45rem; }
+.v9-lamp-pad {
+  --v9-lamp-x: 50%; --v9-lamp-y: 50%; position: relative; min-height: 102px; overflow: hidden; touch-action: none;
+  cursor: crosshair; display: grid; align-items: end; border: 1px solid #e6c68860; margin-block: .35rem;
+  background: radial-gradient(ellipse at var(--v9-lamp-x) var(--v9-lamp-y),#b3865350,transparent 56%),linear-gradient(90deg,transparent calc(50% - .5px),#e6c68855 50%,transparent calc(50% + .5px)),linear-gradient(0deg,transparent calc(50% - .5px),#e6c68855 50%,transparent calc(50% + .5px)),#21192c;
+}
+.v9-lamp-pad i { position: absolute; left: var(--v9-lamp-x); top: var(--v9-lamp-y); transform: translate(-50%,-50%); width: 14px; height: 14px; border: 1px solid #ffe1a5; background: #eed19d8a; border-radius: 50%; pointer-events: none; }
+.v9-lamp-pad span { font: .63rem/1.5 var(--v9-mono); padding: .22rem; pointer-events: none; }
+.v9-capture-frame { position: absolute; inset: 15% 11% 16%; z-index: 10; pointer-events: none; }
+.v9-capture-frame i { display: block; height: 100%; border: 1px solid #ffeabc8a; box-shadow: inset 0 0 18px #f6d29326; background: repeating-linear-gradient(3deg,transparent 0 3px,#eac68908 4px 5px); }
+.v9-capture-frame b { position: absolute; bottom: .5rem; right: .55rem; padding: .3rem .47rem; background: #100f1b; color: #f9dfab; font: .68rem/1 var(--v9-mono); }
+.v9-cursor-context {
+  display: none; width: 16px; height: 16px; position: absolute; top: 19px; left: 17px;
+  background: #161120; color: #ffdf9b; outline: 1px solid #ddc49496; border-radius: 3px;
+}
+.studio-cursor[data-context]:not([data-context=""]) .v9-cursor-context { display: grid; place-items: center; }
+.v9-cursor-context::after { color: inherit; font: 600 12px/1 var(--v9-mono); }
+[data-context=play] .v9-cursor-context::after { content: "▸"; }
+[data-context=orbit] .v9-cursor-context::after { content: "⟳"; }
+[data-context=focus] .v9-cursor-context::after { content: "⌖"; }
+[data-context=drag] .v9-cursor-context::after { content: "✛"; }
+[data-context=capture] .v9-cursor-context::after { content: "◇"; }
+@media (any-hover:hover) and (any-pointer:fine) and (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  html.cursor-active :is(#motion-sculpture,#v9-lamp-pad) { cursor: none; }
+}
+@media (max-width: 650px) {
+  .v9-studio-light summary { min-height: 34px; width: 34px; justify-content: center; }
+  .v9-studio-light summary span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .v9-lamp-panel { inset-inline-start: auto; inset-inline-end: -45px; }
+}

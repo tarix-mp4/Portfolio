@@ -550,7 +550,8 @@
   // Shared scroll choreography. Three small CSS-3D props augment, rather than
   // replace, the gold model. Rotation and translation are explicit functions
   // of actual native scroll position; there is no virtual scroll engine.
-  const stageMotion = { orbit: 0 };
+  const stageMotion = { orbit: 0, heldUntil: 0 };
+  const manualLight = { active: false, x: 0, y: 0, level: 1 };
   const studio = $('#hero-art');
   const bounceLight = $('.studio-light-plane', studio);
   // Scene-linear coefficients: shadow, base, reflected softboxes,
@@ -579,6 +580,13 @@
     airX = a; airY = b;
     bounceLight.style.transform = `translate3d(${a}px,${b}px,0)`;
   }
+  document.addEventListener('portfolio:studio-light', ({ detail }) => {
+    manualLight.active = detail.active;
+    manualLight.x = detail.x;
+    manualLight.y = detail.y;
+    manualLight.level = detail.level;
+    if (window.__tarixMotion?.renderer !== 'webgl') paintStudioAir(detail.x, detail.y);
+  });
   gelButtons.forEach(button => button.addEventListener('click', () => {
     const gel = button.dataset.studioGel;
     if (!Object.prototype.hasOwnProperty.call(studioMetals, gel) || studio.dataset.grade === gel) return;
@@ -629,9 +637,14 @@
     function flash(manual = false) {
       const now = performance.now();
       // No full-screen or rapid repeated flash, even on repeated clicks.
-      if (!running() || !autoFlash || now - lastFlash < 1500) return;
-      lastFlash = now; debug.flashes++;
-      document.dispatchEvent(new CustomEvent('portfolio:flash', { detail: { manual } }));
+      if (!visible || suspended || document.hidden || root.classList.contains('screening') ||
+          now - lastFlash < 1500 || (!manual && (!running() || !autoFlash))) return;
+      lastFlash = now;
+      const light = running() && autoFlash;
+      if (manual && running()) stageMotion.heldUntil = now + 195;
+      document.dispatchEvent(new CustomEvent('portfolio:flash', { detail: { manual, light } }));
+      if (!light) return; // A deliberate capture respects both flash-off and reduced motion.
+      debug.flashes++;
       cameraRig.classList.add('is-flashing');
       clearTimeout(flashTimeout);
       flashTimeout = setTimeout(clearFlash, 480);
@@ -645,7 +658,8 @@
       const label = !motionEnabled ? 'Flashes disabled while motion is off' : allowed ? 'Disable camera flashes' : 'Enable camera flashes';
       flashButton.setAttribute('aria-label', label);
       flashButton.title = label;
-      camera.disabled = !allowed;
+      camera.disabled = false;
+      camera.setAttribute('aria-label', allowed ? 'Capture the composition with a decorative flash' : 'Capture the composition without a flash');
       props.slice(0, 2).forEach(prop => { prop.element.disabled = !motionEnabled; });
       debug.autoFlash = allowed;
       if (!allowed) clearFlash();
@@ -699,7 +713,7 @@
         const dt = Math.min(42, now - last || 16.7);
         last = lastPaint = now;
         activeTime += dt;
-        pose(dt);
+        if (now >= stageMotion.heldUntil) pose(dt);
         if (autoFlash && activeTime >= nextFlash) flash();
         debug.frames++;
       }
@@ -741,7 +755,7 @@
     const cursor = $('#studio-cursor');
     const mouse = matchMedia('(any-hover: hover) and (any-pointer: fine)');
     const forced = matchMedia('(forced-colors: active)');
-    const nativeControls = 'iframe,dialog,input,textarea,select,video,canvas,[contenteditable]:not([contenteditable="false"]),[role="slider"],[draggable="true"],:disabled';
+    const nativeControls = 'iframe,dialog,input,textarea,select,video,canvas:not(#motion-sculpture),[contenteditable]:not([contenteditable="false"]),[role="slider"],[draggable="true"],:disabled';
     const darkBackdrops = '#top,#work,#photography,#contact,.discipline-band,.showreel-banner,.site-header:not(.is-scrolled),.preview-build';
     const colorful = '.contact-card,.project-visual,.photo-open,.portrait-image,.portrait-reel,.primary-button,.button--primary';
     const supportsMask = CSS.supports('mask-image','url("assets/cursor-vector.svg")') || CSS.supports('-webkit-mask-image','url("assets/cursor-vector.svg")');
@@ -773,6 +787,9 @@
         contextual = target;
         cursor.dataset.contrast = target.closest(colorful) ? 'media' : target.closest(darkBackdrops) ? 'dark' : 'light';
         cursor.classList.toggle('is-hot',!!target.closest('a,button,summary,[role="button"],[data-cursor]'));
+        cursor.dataset.context = target.closest('.js-video') ? 'play' : target.closest('.photo-open') ? 'focus' :
+          target.closest('#motion-sculpture,.studio-prop--blender,.studio-prop--ae') ? 'orbit' :
+          target.closest('#v9-lamp-pad') ? 'drag' : target.closest('#camera-prop') ? 'capture' : '';
       }
       if (x !== lastX || y !== lastY) {
         cursor.style.transform = `translate3d(${x}px,${y}px,0)`;
@@ -1068,7 +1085,7 @@
     let targetX = 0, targetY = 0, dragX = 0, dragY = 0;
     let hoverX = 0, hoverY = 0, smoothHoverX = 0, smoothHoverY = 0;
     let studioTargetX = 0, studioTargetY = 0, studioX = 0, studioY = 0, studioBounds = null;
-    let sentMetalRevision = -1;
+    let sentMetalRevision = -1, lightLevel = 1;
     const model = new Float32Array(9);
     const limited = (navigator.deviceMemory && navigator.deviceMemory <= 4) || window.innerWidth < 650;
     const maxDpr = limited ? 2.5 : 2;
@@ -1138,6 +1155,7 @@
       uniform float uWire;
       uniform float uMode;
       uniform vec2 uStudioLight;
+      uniform float uLightLevel;
       uniform vec3 uMetal[7];
       varying vec3 vPosition;
       varying vec3 vNormal;
@@ -1164,9 +1182,9 @@
         float rim = pow(max(dot(N, rimLight), 0.0), 1.8) * fresnel;
         float rib = 0.985 + 0.015 * cos(vUV.y * 360.0);
         vec3 bright = uMetal[2];
-        vec3 color = uMetal[0] + uMetal[1] * (diffuse * 0.88 + fill * 0.2);
-        color += bright * (broad * 0.50 + sharp * 0.40 + softbox * 0.72 + band * 0.08);
-        color += uMetal[3] * (sharp * 0.40);
+        vec3 color = uMetal[0] + uMetal[1] * (diffuse * 0.88 * uLightLevel + fill * 0.2);
+        color += bright * ((broad * 0.50 + sharp * 0.40 + softbox * 0.72) * uLightLevel + band * 0.08);
+        color += uMetal[3] * (sharp * 0.40 * uLightLevel);
         color += uMetal[4] * fresnel * 0.24;
         color += uMetal[5] * rim * 0.85;
         color *= rib;
@@ -1215,7 +1233,7 @@
       }
       const indices = indexBuffer(triangles), lineIndices = indexBuffer(wires);
       const uniforms = {};
-      ['uModel', 'uAspect', 'uScale', 'uFloat', 'uShift', 'uWire', 'uMode', 'uStudioLight'].forEach(name => { uniforms[name] = gl.getUniformLocation(program, name); });
+      ['uModel', 'uAspect', 'uScale', 'uFloat', 'uShift', 'uWire', 'uMode', 'uStudioLight', 'uLightLevel'].forEach(name => { uniforms[name] = gl.getUniformLocation(program, name); });
       uniforms.metal = gl.getUniformLocation(program, 'uMetal[0]');
       sentMetalRevision = -1; // A restored context has new uniform storage.
       gl.clearColor(0, 0, 0, 0);
@@ -1246,9 +1264,11 @@
       gl.uniform2f(uniforms.uShift, -orbit * .22, orbit * .28);
       gl.uniform1f(uniforms.uFloat, Math.sin(phase * .7) * .025);
       gl.uniform1f(uniforms.uWire, wire);
-      const lightX = !canMove() ? 0 : studioX;
-      const lightY = !canMove() ? 0 : studioY;
+      const lightX = !canMove() ? manualLight.x : studioX;
+      const lightY = !canMove() ? manualLight.y : studioY;
       gl.uniform2f(uniforms.uStudioLight, lightX, lightY);
+      gl.uniform1f(uniforms.uLightLevel, !canMove() ? manualLight.level : lightLevel);
+      debug.lightLevel = !canMove() ? manualLight.level : lightLevel;
       sampleMetal(started, !canMove());
       if (sentMetalRevision !== metalRevision) {
         gl.uniform3fv(uniforms.metal, metalPose);
@@ -1287,6 +1307,7 @@
         const dt = Math.min(42, now - lastTime || 16.7);
         lastTime = now; lastPaint = now;
         const easing = 1 - Math.exp(-dt * .009);
+        if (now < stageMotion.heldUntil) { frame = scheduleFrame(tick); return; }
         phase += dt * .00030;
         dragX += (targetX - dragX) * easing;
         dragY += (targetY - dragY) * easing;
@@ -1296,8 +1317,9 @@
           studioTargetX = Math.sin(stageMotion.orbit * 2.4) * .72;
           studioTargetY = Math.sin(stageMotion.orbit * 1.6) * .38;
         }
-        studioX += (studioTargetX - studioX) * easing;
-        studioY += (studioTargetY - studioY) * easing;
+        studioX += ((manualLight.active ? manualLight.x : studioTargetX) - studioX) * easing;
+        studioY += ((manualLight.active ? manualLight.y : studioTargetY) - studioY) * easing;
+        lightLevel += (manualLight.level - lightLevel) * easing;
         wire += (targetWire - wire) * (1 - Math.exp(-dt * .007));
         if (Math.abs(targetWire - wire) < .001) wire = targetWire;
         draw();
@@ -1349,6 +1371,9 @@
     });
     document.addEventListener('portfolio:studio-grade', () => {
       if (debug.renderer === 'fallback') syncMaterialPoster();
+      if (!running() && inView && !document.hidden) draw();
+    });
+    document.addEventListener('portfolio:studio-light', () => {
       if (!running() && inView && !document.hidden) draw();
     });
     // Intentional mouse drag; touch is never captured, so vertical scrolling works.

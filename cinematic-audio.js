@@ -3,10 +3,14 @@
   'use strict';
   const Context = window.AudioContext || window.webkitAudioContext;
   const names = ['shutter', 'spin', 'interface', 'clap', 'reel', 'ui', 'monitor', 'focus'];
-  let enabled = true, context = null, output = null, unlocking = null;
-  try { enabled = localStorage.getItem('tarix-sound') !== 'muted'; } catch (_) {}
+  let enabled = false, volume = .65, context = null, output = null, unlocking = null;
+  try {
+    enabled = localStorage.getItem('tarix-sound') === 'on';
+    const saved = localStorage.getItem('tarix-sound-volume');
+    if (saved !== null && Number.isFinite(Number(saved))) volume = Math.max(0, Math.min(1, Number(saved)));
+  } catch (_) {}
   const buffers = new Map(), pending = new Map(), voices = new Set(), last = new Map();
-  const state = { enabled, unlocked: false, voices: 0, played: {}, failures: [] };
+  const state = { enabled, volume, unlocked: false, voices: 0, played: {}, failures: [] };
   const changes = new Set();
   async function load(name) {
     if (buffers.has(name)) return buffers.get(name);
@@ -18,7 +22,7 @@
     })().catch(error => { state.failures.push(String(error.message)); return null; }));
     return pending.get(name);
   }
-  function notify() { state.enabled = enabled; changes.forEach(listener => listener()); }
+  function notify() { state.enabled = enabled; state.volume = volume; changes.forEach(listener => listener()); }
   function silence() {
     voices.forEach(voice => { try { voice.stop(); } catch (_) {} });
     voices.clear(); state.voices = 0;
@@ -30,7 +34,7 @@
       const compressor = context.createDynamicsCompressor();
       compressor.threshold.value = -16; compressor.knee.value = 12;
       compressor.ratio.value = 2.5; compressor.attack.value = .003; compressor.release.value = .12;
-      output = context.createGain(); output.gain.value = .65;
+      output = context.createGain(); output.gain.value = volume;
       output.connect(compressor); compressor.connect(context.destination);
     }
     // Touch browsers may accept click/touch-up rather than pointerdown. Retry
@@ -38,16 +42,15 @@
     if (gesture && unlocking && context.state === 'suspended') context.resume().catch(() => {});
     if (!unlocking) unlocking = context.resume().then(() => {
       state.unlocked = context.state === 'running';
-      if (state.unlocked) names.forEach(name => load(name));
       return state.unlocked;
     }).catch(() => false).finally(() => { unlocking = null; });
     return unlocking;
   }
   async function play(name) {
-    if (!enabled || !context || document.hidden || !names.includes(name)) return false;
+    if (!enabled || !volume || !context || document.hidden || !names.includes(name)) return false;
     if (context.state !== 'running' && !(await unlock())) return false;
     const buffer = await load(name);
-    if (!buffer || !enabled || document.hidden || context.state !== 'running') return false;
+    if (!buffer || !enabled || !volume || document.hidden || context.state !== 'running') return false;
     const now = performance.now();
     if (now - (last.get(name) || -1000) < (name === 'ui' ? 140 : 110) || voices.size >= 4) return false;
     last.set(name, now);
@@ -63,7 +66,13 @@
     if (!enabled) silence(); else unlock();
     notify();
   }
-  const eligible = '#camera-prop,#blender-prop,#ae-prop,#wrap-clapper,.js-video,.photo-open,.viewer-nav button,.viewer-thumb,[data-gallery-view],[data-filter],.filter-button,.sound-toggle,#view-toggle,#motion-toggle,.menu-toggle,.button,.text-link,.contact-card';
+  function setVolume(value) {
+    volume = Math.max(0, Math.min(1, Number(value) || 0));
+    if (output) output.gain.setTargetAtTime(volume, context.currentTime, .022);
+    try { localStorage.setItem('tarix-sound-volume', String(volume)); } catch (_) {}
+    notify();
+  }
+  const eligible = '#camera-prop,#blender-prop,#ae-prop,#wrap-clapper,.js-video,.photo-open,.viewer-nav button,.viewer-thumb,[data-gallery-view],[data-filter],.filter-button,.sound-toggle,#view-toggle,#motion-toggle,.menu-toggle,.button,.text-link,.contact-card,#director-toggle,#v9-reel-play,#v9-full-print,#geralt-cat,#v9-quick-open,#v9-help-open,#v9-credits-toggle';
   document.addEventListener('pointerdown', event => {
     if (event.isTrusted && event.button === 0 && event.target.closest(eligible)) unlock(true);
   }, { capture: true, passive: true });
@@ -78,7 +87,7 @@
   });
   window.addEventListener('pagehide', silence);
   Object.defineProperty(window, 'tarixSound', { value: Object.freeze({
-    supported: !!Context, state, play, setEnabled, unlock,
+    supported: !!Context, state, play, setEnabled, setVolume, unlock,
     onChange: listener => { changes.add(listener); return () => changes.delete(listener); }
   }) });
 })();

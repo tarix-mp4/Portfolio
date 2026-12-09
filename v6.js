@@ -15,7 +15,7 @@
   const debug = { photos: photos.length, viewerIndex: -1, soundEnabled: false, sounds: 0, takes: 0, queuedTakes: 0, previewProjects: 0, atmosphere: 'amber' };
   Object.defineProperty(window, '__tarixV6', { value: debug });
 
-  // The local equipment library is ON by default, but creates no context at startup.
+  // Interaction cues require a deliberate opt-in; source video audio uses its own controls.
   const sound = window.tarixSound;
   const soundToggles = $$('.sound-toggle');
   function soundState() {
@@ -23,8 +23,8 @@
     soundToggles.forEach(toggle => {
       toggle.hidden = !sound?.supported;
       toggle.setAttribute('aria-pressed', String(enabled));
-      toggle.setAttribute('aria-label', enabled ? 'Mute interaction sounds' : 'Unmute interaction sounds');
-      $('span', toggle).textContent = enabled ? (matchMedia('(max-width:650px)').matches ? 'Sound' : 'Sound on') : 'Muted';
+      toggle.setAttribute('aria-label', enabled ? 'Mute interaction sounds' : 'Enable interaction sounds');
+      $('span', toggle).textContent = enabled ? (matchMedia('(max-width:650px)').matches ? 'Sound' : 'Sound on') : 'Sound off';
     });
     debug.soundEnabled = enabled;
     debug.soundCues = sound?.state.played || {};
