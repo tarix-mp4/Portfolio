@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 
-<html data-edition="cinematic-studio-8" lang="en">
+<html data-edition="directors-playground-9" lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1, viewport-fit=cover" name="viewport"/>
@@ -23,19 +23,35 @@
 <script defer="" src="app.js?v=8-cursor"></script>
 <script defer="" src="cinematic-audio.js?v=6.1"></script>
 <script defer="" src="v6.js?v=8-print"></script>
-<script defer="" src="cinematic.js?v=8-final"></script>
+<script defer="" src="cinematic.js?v=9"></script>
 <meta content="light" name="color-scheme"/><link as="font" crossorigin="" href="assets/barlow-condensed-bold.ttf" rel="preload" type="font/ttf"/><link as="font" crossorigin="" href="assets/dm-sans.ttf" rel="preload" type="font/ttf"/><link href="v4.css?v=8-contact" rel="stylesheet"/><link href="v5.css?v=8-contact" rel="stylesheet"/><link href="v6.css?v=7-final" rel="stylesheet"/><link href="cinematic.css?v=6.1" rel="stylesheet"/><link href="native-video.css?v=7-stage1" rel="stylesheet"/><link href="video-previews.css?v=7-stage2" rel="stylesheet"/><script defer="" src="video-previews.js?v=8-evolution-1"></script><link href="geralt.css?v=8-box" rel="stylesheet"/><script defer="" src="geralt.js?v=8-box"></script><link href="v8-evolution.css?v=8-bloom" rel="stylesheet"/>
 <link href="v8-final.css?v=1" rel="stylesheet"/>
+<link href="playground.css?v=9" rel="stylesheet"/>
+<script defer src="playground.js?v=9"></script>
 </head>
 <body><div aria-hidden="true" class="reading-progress"><span id="reading-progress"></span></div>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header" id="site-header">
 <a aria-label="Tareq Albarqawi, home" class="brand" href="#top"><img alt="" height="42" src="favicon.png" width="42"/><span>Tareq<br/>Albarqawi<span class="brand-dot">.</span></span></a>
 <nav aria-label="Main navigation" class="desktop-nav"><a href="#work">The work <span>01</span></a><a href="#photography">Still frames <span>02</span></a><a href="#about">The person <span>03</span></a><a href="#experience">Experience <span>04</span></a></nav>
-<div class="header-tools"><button id="sound-toggle" class="sound-toggle" aria-label="Enable interaction sounds" aria-pressed="false" type="button" hidden=""><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path class="sound-waves" d="M15 8c3 2 3 6 0 8M18 5c5 4 5 10 0 14"/><path class="sound-slash" d="m16 9 5 6m0-6-5 6"/></svg><span>Sound off</span></button><div aria-label="Time spent on this page" aria-live="off" class="recording-hud" role="timer" title="Time in the visible tab. A visual session timer only: no video, audio, or screen recording."><span aria-hidden="true" class="recording-light"></span><span class="recording-label">Recording</span><time datetime="PT0S" id="session-clock">00:00</time></div><a class="header-contact" data-magnetic="" href="#contact">Let's talk <svg aria-hidden="true" fill="none" viewbox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14" stroke="currentColor" stroke-width="1.5"></path></svg></a><button aria-label="Pause animations" aria-pressed="false" class="motion-toggle" hidden="" id="motion-toggle" type="button"><svg aria-hidden="true" viewbox="0 0 20 20"><path class="pause-symbol" d="M7 5v10M13 5v10" fill="none" stroke="currentColor" stroke-width="1.5"></path><path class="play-symbol" d="m7 5 8 5-8 5Z" fill="currentColor"></path></svg></button></div>
+<div class="header-tools"><button id="director-toggle" class="v9-director-toggle" type="button" aria-label="Director Mode" aria-pressed="false" aria-controls="director-hud" title="Director Mode (D)" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/><circle cx="12" cy="12" r="2.2"/></svg><span>Director</span></button><button id="sound-toggle" class="sound-toggle" aria-label="Enable interaction sounds" aria-pressed="false" type="button" hidden=""><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path class="sound-waves" d="M15 8c3 2 3 6 0 8M18 5c5 4 5 10 0 14"/><path class="sound-slash" d="m16 9 5 6m0-6-5 6"/></svg><span>Sound off</span></button><div aria-label="Time spent on this page" aria-live="off" class="recording-hud" role="timer" title="Time in the visible tab. A visual session timer only: no video, audio, or screen recording."><span aria-hidden="true" class="recording-light"></span><span class="recording-label">Recording</span><time datetime="PT0S" id="session-clock">00:00</time></div><a class="header-contact" data-magnetic="" href="#contact">Let's talk <svg aria-hidden="true" fill="none" viewbox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14" stroke="currentColor" stroke-width="1.5"></path></svg></a><button aria-label="Pause animations" aria-pressed="false" class="motion-toggle" hidden="" id="motion-toggle" type="button"><svg aria-hidden="true" viewbox="0 0 20 20"><path class="pause-symbol" d="M7 5v10M13 5v10" fill="none" stroke="currentColor" stroke-width="1.5"></path><path class="play-symbol" d="m7 5 8 5-8 5Z" fill="currentColor"></path></svg></button></div>
 <button aria-controls="mobile-nav" aria-expanded="false" aria-label="Open navigation" class="menu-toggle" type="button"><span></span><span></span></button>
 <nav aria-label="Mobile navigation" class="mobile-nav" hidden="" id="mobile-nav"><a href="#work">The work <span>01</span></a><a href="#photography">Still frames <span>02</span></a><a href="#about">The person <span>03</span></a><a href="#experience">Experience <span>04</span></a><a href="#contact">Let's talk <svg aria-hidden="true" fill="none" viewbox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14" stroke="currentColor" stroke-width="1.5"></path></svg></a></nav>
 </header>
+<aside id="director-hud" class="v9-viewfinder" aria-label="Decorative viewfinder. No recording." hidden>
+<div class="v9-gate" aria-hidden="true"></div>
+<div class="v9-af" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="v9-hudplate" aria-hidden="true"><span class="v9-rec"><i></i> REC</span><span id="v9-scene-readout">SCENE 01</span><span id="v9-take-readout">TAKE 01</span><span class="v9-hudlabel" id="v9-chapter-title">THE OPENING</span></div>
+<span class="v9-hud-note" aria-hidden="true">VIEWFINDER SIMULATION <i></i> NO RECORDING</span></aside>
+<nav class="v9-filmstrip" id="v9-filmstrip" aria-label="Jump to a chapter" hidden>
+<details id="v9-chapters"><summary><span class="v9-rail-current"><b id="v9-rail-number">01 / 05</b><span id="v9-rail-title">The Opening</span></span><i aria-hidden="true"></i></summary>
+<div class="v9-film-links">
+<a href="#top" aria-label="The Opening" aria-current="location"><b>01</b><span>The Opening</span></a>
+<a href="#work" aria-label="Selected Work"><b>02</b><span>Selected Work</span></a>
+<a href="#photography" aria-label="The Still Frame"><b>03</b><span>The Still Frame</span></a>
+<a href="#about" aria-label="Behind the Camera"><b>04</b><span>Behind the Camera</span></a>
+<a href="#contact" aria-label="The Final Frame"><b>05</b><span>The Final Frame</span></a>
+</div></details><i class="v9-rail-progress" aria-hidden="true"></i></nav>
 <main id="main">
 <section aria-labelledby="hero-title" class="hero" id="top"><div aria-hidden="true" class="hero-grid"></div><span aria-hidden="true" class="hero-watermark">STUDIO / 26</span>
 <div class="hero-overline"><span><span class="small-square"></span> Film · Animation · Motion</span><span class="hero-location">Muharraq, Bahrain <span aria-hidden="true" class="tiny-globe">⊕</span></span></div>

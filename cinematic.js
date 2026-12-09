@@ -134,6 +134,7 @@
 
   // Measured once per layout change; scrolling uses cached bounds, not repeated layout reads.
   let sections = [], titleBounds = [], photoBounds = [], scrollJob = 0, previousScroll = scrollY;
+  let chapterFrame = '';
   const gallery = $('#photography'), photos = JSON.parse($('#photo-data').textContent);
   const paletteLayers = ['amber','fire','indigo'].map(key => $('.palette-layer--'+key,gallery));
   ['work','about','experience','contact'].forEach(id => {
@@ -191,6 +192,19 @@
       const power = clamp(1-Math.abs(section.top+section.height*.25-center)/(innerHeight*2),.25,1);
       section.element.style.setProperty('--chapter-power',power.toFixed(3));
     });
+    // One physical scroll position drives the filmstrip, viewfinder and the set's chapter lights.
+    const position = y + innerHeight * .46;
+    const index = sections.reduce((active, section, i) => position >= section.top ? i + 1 : active, 0);
+    const start = index ? sections[index - 1].top : 0;
+    const end = sections[index]?.top ?? (start + sections[index - 1].height);
+    const progress = Math.round(clamp((position - start) / Math.max(1, end - start)) * 1000) / 1000;
+    const key = index + ':' + progress;
+    if (chapterFrame !== key) {
+      chapterFrame = key;
+      const id = index ? sections[index - 1].id : 'top';
+      document.documentElement.dataset.filmChapter = id;
+      document.dispatchEvent(new CustomEvent('portfolio:chapter-position', {detail:{id,index,progress}}));
+    }
     $('#work').style.setProperty('--work-atmosphere',clamp((center-sections[0].top)/innerHeight,.2,1).toFixed(3));
     scan.style.setProperty('--scan-y',`${clamp((y-sections[0].top)*.16,-120,380).toFixed(1)}px`);
     if(y>previousScroll && motion.canMove()) {
@@ -231,9 +245,9 @@
     if(effect==='burn') {
       animate($('.transition-burn',transition),[
         {opacity:0,transform:'translateX(-65%)'},
-        {opacity:.92,transform:'translateX(-12%)',offset:.38},
+        {opacity:.68,transform:'translateX(-12%)',offset:.38},
         {opacity:.48,transform:'translateX(23%)',offset:.68},
-        {opacity:0,transform:'translateX(72%)'}],1050);
+        {opacity:0,transform:'translateX(72%)'}],850);
     } else if(effect==='shutter') {
       ['top','bottom'].forEach((side,i)=>animate($('.shutter-leaf--'+side,transition),[
         {transform:`translateY(${i?102:-102}%)`},
@@ -241,9 +255,9 @@
         {transform:`translateY(${i?102:-102}%)`}],920));
       animate($('.shutter-frame',transition),[{opacity:0,transform:'scale(1.035)'},{opacity:.65,transform:'scale(1)',offset:.45},{opacity:0,transform:'scale(1.015)'}],920);
     } else if(effect==='exposure') {
-      animate($('.transition-exposure',transition),[{opacity:0,transform:'scale(1.04)'},{opacity:.72,transform:'scale(1.01)',offset:.38},{opacity:0,transform:'scale(1)'}],1050);
+      animate($('.transition-exposure',transition),[{opacity:0,transform:'scale(1.04)'},{opacity:.60,transform:'scale(1.01)',offset:.38},{opacity:0,transform:'scale(1)'}],860);
     } else {
-      animate($('.transition-sweep',transition),[{opacity:0,transform:'translateX(-70%)'},{opacity:.75,transform:'translateX(-5%)',offset:.48},{opacity:0,transform:'translateX(70%)'}],1150);
+      animate($('.transition-sweep',transition),[{opacity:0,transform:'scale(1)'},{opacity:.62,transform:'scale(1.07)',offset:.44},{opacity:0,transform:'scale(1.14)'}],920);
     }
     Promise.all(effectAnimations.map(a=>a.finished.catch(()=>{}))).then(()=>{if(token===effectToken)stopTransition();});
   }
