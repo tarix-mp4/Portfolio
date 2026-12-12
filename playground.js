@@ -22,7 +22,7 @@
   const play = name => window.tarixSound?.play(name);
   function paintChapter(change = false) {
     const n = pad(chapter.index + 1), label = $('span', stripLinks[chapter.index]).textContent;
-    setText($('#v9-rail-number'), n + ' / 05');
+    setText($('#v9-rail-number'), n + ' / ' + pad(stripLinks.length));
     setText($('#v9-rail-title'), label);
     setText($('#v9-scene-readout'), 'SCENE ' + n);
     setText($('#v9-take-readout'), 'TAKE ' + pad(chapter.id === 'contact' ? take : 1));

@@ -149,8 +149,12 @@
 
   // Exhibition/contact-sheet are two presentations of the same nine anchors.
   $('.photo-view-controls').hidden = false;
+  const photoWall = $('#photo-wall');
+  let viewTransition;
   $$('[data-gallery-view]').forEach(button => button.addEventListener('click', () => {
     const compact = button.dataset.galleryView === 'contact';
+    if (compact === gallery.classList.contains('is-contact-sheet')) return;
+    viewTransition?.cancel();
     gallery.classList.toggle('is-contact-sheet', compact);
     $$('[data-gallery-view]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
     $$('.photo-item').forEach(item => {
@@ -159,8 +163,14 @@
       if (!dataSaver) image.sizes = compact ? '(max-width:650px) 30vw, 30vw' : '(max-width:650px) calc(100vw - 46px), 60vw';
     });
     $('#gallery-status').textContent = `${compact ? 'Contact sheet' : 'Exhibition'} view, nine photographs.`;
+    if (motion.canMove()) {
+      viewTransition = photoWall.animate([
+        { opacity: .78, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }
+      ], { duration: 270, easing: 'cubic-bezier(.22,1,.36,1)' });
+    }
     motion.layout(); playSound('ui');
   }));
+  motion.onChange(() => { if (!motion.canMove()) viewTransition?.cancel(); });
 
   // Cinematic chapter and photograph choreography is coordinated by cinematic.js.
   const revealAnimations = new Set();
@@ -183,7 +193,7 @@
   const clapper=$('#wrap-clapper'),bar=$('.clapper-bar',clapper),bonus=$('.reel-bonus-spin');
   const [sceneNumber,takeNumber]=$$('.clapper-face b',clapper),cutLabel=$('#cut-label');
   let scene=1,take=1,queue=[],activeDecision=null,clapActive=false,clapTimer=0,labelTimer=0,clapToken=0,bonusAngle=0;
-  let hingeAnimation=null,reelAnimation=null;
+  let hingeAnimation=null,reelAnimation=null,releaseImpact=null;
   const numberAnimations=new Set();
   const formatNumber=value=>String(value).padStart(2,'0');
   function syncClapper(){
@@ -226,17 +236,21 @@
     if(!motion.canMove()) {labelTake(activeDecision,false);activeDecision=null;playSound('clap');clapActive=false;syncClapper();if(queue.length)runTake();return;}
     const rest=bar.style.transform || 'translateZ(9px) rotateZ(-8deg)';
     hingeAnimation=bar.animate([{transform:rest,offset:0,easing:'ease-out'},{transform:'translateZ(9px) rotateZ(-30deg)',offset:.18,easing:'cubic-bezier(.6,0,1,.5)'},{transform:'translateZ(9px) rotateZ(0deg)',offset:.38,easing:'ease-out'},{transform:'translateZ(9px) rotateZ(-3deg)',offset:.46},{transform:'translateZ(9px) rotateZ(0deg)',offset:.55,easing:'ease-out'},{transform:rest,offset:1}],{duration:620,easing:'linear'});
-    clapTimer=setTimeout(()=>{
-      if(token!==clapToken)return;
-      labelTake(activeDecision);activeDecision=null;playSound('clap');setTimeout(()=>{if(token===clapToken)playSound('reel');},120);clapper.classList.add('is-cutting');
-      const next=bonusAngle+48;
-      reelAnimation=bonus.animate([{transform:`rotateZ(${bonusAngle}deg)`},{transform:`rotateZ(${next}deg)`}],{duration:620,easing:'cubic-bezier(.22,1,.36,1)',fill:'forwards'});
-      const spin = reelAnimation;
-      spin.finished.then(()=>{if(token===clapToken){bonusAngle=next;bonus.style.transform=`rotateZ(${bonusAngle}deg)`;spin.cancel();}}).catch(()=>{});
-    },235);
-    await hingeAnimation.finished.catch(()=>{});
+    const impact = new Promise(resolve => {
+      releaseImpact=resolve;
+      clapTimer=setTimeout(()=>{
+        if(token!==clapToken){resolve();return;}
+        labelTake(activeDecision);activeDecision=null;playSound('clap');setTimeout(()=>{if(token===clapToken)playSound('reel');},120);clapper.classList.add('is-cutting');
+        const next=bonusAngle+48;
+        const spin = reelAnimation=bonus.animate([{transform:`rotateZ(${bonusAngle}deg)`},{transform:`rotateZ(${next}deg)`}],{duration:620,easing:'cubic-bezier(.22,1,.36,1)',fill:'forwards'});
+        // Capture the completion before canceling the filled animation. A later
+        // read of .finished can create a fresh promise that never resolves.
+        spin.finished.then(()=>{if(token===clapToken){bonusAngle=next;bonus.style.transform=`rotateZ(${bonusAngle}deg)`;spin.cancel();}}).catch(()=>{}).finally(resolve);
+      },235);
+    });
+    await Promise.all([hingeAnimation.finished.catch(()=>{}),impact]);
     if(token!==clapToken)return;
-    await reelAnimation?.finished.catch(()=>{});
+    releaseImpact=null;
     await new Promise(resolve=>setTimeout(resolve,90));
     if(token!==clapToken)return;
     clapper.classList.remove('is-cutting');clapActive=false;hingeAnimation=null;syncClapper();if(queue.length)runTake();
@@ -247,7 +261,7 @@
     queue.push(Math.random()<.25);syncClapper();runTake();
   });
   function cancelTake(){
-    clapToken++;clearTimeout(clapTimer);hingeAnimation?.cancel();reelAnimation?.cancel();
+    clapToken++;clearTimeout(clapTimer);hingeAnimation?.cancel();reelAnimation?.cancel();releaseImpact?.();releaseImpact=null;
     numberAnimations.forEach(animation=>animation.cancel());numberAnimations.clear();
     clapper.classList.remove('is-cutting');clapActive=false;
     // Scrolling away or changing motion settings must not discard accepted clicks.

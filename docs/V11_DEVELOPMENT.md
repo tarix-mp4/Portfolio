@@ -1,0 +1,5 @@
+# Portfolio V11 development
+
+The baseline is the owner-approved `Tareq_Albarqawi_Portfolio_V10.zip`, SHA-256 `852199180717f955254059aff004dcb2278efeffd3f87361da22c36cf9c8288d`. Its 150 ZIP members passed CRC validation and the 133 files listed in its release manifest passed SHA-256 verification. The deployed directory in that review archive is `site/`.
+
+This is a source checkpoint. The original media (including all eight native MP4s and the approved model payloads) stays in the deployment package. The GitHub branch is not a deployment source. For development, extract the owner-supplied V10 ZIP, overlay the tracked website source at its `site/` root, then serve that directory with a static server with byte-range support. Keep the existing site and all production deployment settings intact. The GitHub branch descends from the last remotely accessible V9 commit. The V10 release names a later V9 commit that GitHub could not resolve; the imported source comes from the verified V10 archive rather than that older remote checkpoint.

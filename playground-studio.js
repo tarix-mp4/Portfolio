@@ -69,7 +69,7 @@
 /* A private set log. Only three booleans are stored on this device. */
 (() => {
   'use strict';
-  const { on, emit, preferences, play, pad } = window.tarixPlayground;
+  const { on, emit, preferences, play } = window.tarixPlayground;
   const keys = ['geralt','shutter','clapper'];
   const found = new Set(preferences.get('discoveries','').split(',').filter(key => keys.includes(key)));
   const state = () => keys.filter(key => found.has(key));

@@ -34,3 +34,9 @@ __pycache__/
 Thumbs.db
 .idea/
 .vscode/
+
+# Approved review media lives in the local / private release package.
+# Commit changes to the stage source, not additional portfolio media.
+assets/marcel/*.glb
+assets/marcel/*.blend
+assets/marcel/*.webp

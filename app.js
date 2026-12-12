@@ -103,15 +103,16 @@
     $('#work-count').textContent = String(count).padStart(2, '0') + ' projects';
     // Read every new position together, then issue transform-only animations.
     const after = cards.filter(card => !card.hidden).map(card => [card, card.getBoundingClientRect()]);
-    if (motionEnabled) after.forEach(([card, rect], index) => {
+    if (canMove()) after.forEach(([card, rect], index) => {
       const old = before.get(card);
       const x = old ? old.left - rect.left : 0;
-      const y = old ? old.top - rect.top : 20;
+      const y = old ? old.top - rect.top : 14;
       card.animate([
         { transform: `translate3d(${x}px,${y}px,0)`, opacity: old ? 1 : 0 },
         { transform: 'translate3d(0,0,0)', opacity: 1 }
-      ], { duration: 580, delay: Math.min(index * 35, 140), easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' });
+      ], { duration: old ? 440 : 340, delay: Math.min(index * 24, 92), easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' });
     });
+    if (canMove()) $('#work-count').animate([{ opacity: .5, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'ease-out' });
     document.dispatchEvent(new Event('portfolio:layout'));
   }));
 
@@ -263,7 +264,9 @@
     if (!showProject(key, options.trigger, options.autoplay !== false)) return false;
     if (!options.historyDriven && location.hash !== projectHash(key)) {
       const replaced = wasOpen && keyBefore;
-      const state = replaced ? history.state : { ...history.state, tarixScreening: true };
+      const state = replaced ? history.state : { ...history.state, tarixScreening: {
+        anchor: keyBefore ? null : (location.hash || location.pathname + location.search),
+      } };
       try { history[replaced ? 'replaceState' : 'pushState'](state, '', projectHash(key)); }
       catch (_) { /* File URLs still keep the actual player accessible. */ }
     }
@@ -303,8 +306,11 @@
     returnFocus = null;
     const key = routeKey();
     if (key) {
-      if (history.state?.tarixScreening) history.back();
-      else history.replaceState(history.state, '', key === 'showreel' ? '#hero-reel' : '#work');
+      // Closing the player is explicit, and restores the page URL without a
+      // history traversal that might reopen an older screening. Browser Back
+      // and Forward still close/reopen an active #project/ entry.
+      const { tarixScreening, ...pageState } = history.state || {};
+      history.replaceState(pageState, '', tarixScreening?.anchor || (key === 'showreel' ? '#hero-reel' : '#work'));
     }
     document.dispatchEvent(new Event('portfolio:project-close'));
   });
@@ -424,7 +430,7 @@
         });
       });
     }, { rootMargin: '-24% 0px -60% 0px', threshold: 0 });
-    [$('#top'), $('#work'), $('#photography'), $('#about'), $('#experience'), $('#contact')].filter(Boolean).forEach(section => navigationObserver.observe(section));
+    [$('#top'), $('#work'), $('#marcel'), $('#photography'), $('#about'), $('#experience'), $('#contact')].filter(Boolean).forEach(section => navigationObserver.observe(section));
   }
 
   // One motion switch controls the scene, type ribbon and decorative interactions.
@@ -618,7 +624,7 @@
     let autoFlash = true;
     try { autoFlash = sessionStorage.getItem('tarix-flash-off') !== '1'; } catch (_) {}
     let visible = true, suspended = false, frame = 0, last = 0, lastPaint = 0;
-    let activeTime = 0, nextFlash = 2900, lastFlash = -10000, flashTimeout = 0;
+    let activeTime = 0, nextFlash = 2900, lastFlash = -10000, lastCapture = -10000, flashTimeout = 0;
     let targetOrbit = 0, heroSpan = 1, compact = false, lastDegree = -1;
     let targetPointerX = 0, targetPointerY = 0, pointerX = 0, pointerY = 0;
     const debug = { active: false, frames: 0, flashes: 0, orbit: 0, visible: true, autoFlash: true };
@@ -637,14 +643,16 @@
     function flash(manual = false) {
       const now = performance.now();
       // No full-screen or rapid repeated flash, even on repeated clicks.
-      if (!visible || suspended || document.hidden || root.classList.contains('screening') ||
-          now - lastFlash < 1500 || (!manual && (!running() || !autoFlash))) return;
-      lastFlash = now;
-      const light = running() && autoFlash;
+      if (!visible || suspended || document.hidden || root.classList.contains('screening')) return;
+      const light = running() && autoFlash && now - lastFlash >= 1500;
+      if (manual) {
+        if (now - lastCapture < 700) return;
+        lastCapture = now;
+      } else if (!light) return;
       if (manual && running()) stageMotion.heldUntil = now + 195;
       document.dispatchEvent(new CustomEvent('portfolio:flash', { detail: { manual, light } }));
       if (!light) return; // A deliberate capture respects both flash-off and reduced motion.
-      debug.flashes++;
+      lastFlash = now; debug.flashes++;
       cameraRig.classList.add('is-flashing');
       clearTimeout(flashTimeout);
       flashTimeout = setTimeout(clearFlash, 480);

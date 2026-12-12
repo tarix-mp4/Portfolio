@@ -170,7 +170,8 @@
   }
   function react(kind){
     if(!found||mode!=='resting'||quiet())return;
-    reaction={kind,at:performance.now()};wake();
+    reaction={kind,at:performance.now()};
+    if (!blocked() && !dock.hidden) { playReaction(); scheduleIdle(); } else wake();
   }
   const reactions={'media-playing':'watch',photo:'inspect','director-cut-unlocked':'award',cut:'wrap'};
   Object.entries(reactions).forEach(([event,kind])=>document.addEventListener('portfolio:'+event,()=>react(kind)));

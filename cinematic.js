@@ -30,12 +30,21 @@
   function wakePoster(){if(window.__tarixMotion?.renderer==='fallback'&&motion.canMove()&&!posterJob){posterLast=performance.now();posterJob=motion.scheduleFrame(posterLighting);}}
   hero.classList.toggle('is-poster-lighting',window.__tarixMotion?.renderer==='fallback');
   hero.addEventListener('pointermove',event=>{
-    if(!fine.matches||event.pointerType!=='mouse'||!motion.canMove()||window.__tarixMotion?.renderer!=='fallback')return;
+    if(!fine.matches||event.pointerType!=='mouse'||!motion.canMove()||hero.dataset.manualLight==='true'||window.__tarixMotion?.renderer!=='fallback')return;
     posterRect ||= hero.getBoundingClientRect();
     posterTX=clamp((event.clientX-posterRect.left)/posterRect.width*2-1,-1,1);
     posterTY=clamp((event.clientY-posterRect.top)/posterRect.height*2-1,-1,1);wakePoster();
   },{passive:true});
-  hero.addEventListener('pointerleave',()=>{posterTX=posterTY=0;wakePoster();});
+  hero.addEventListener('pointerleave',()=>{if(hero.dataset.manualLight!=='true'){posterTX=posterTY=0;wakePoster();}});
+  document.addEventListener('portfolio:studio-light',({detail})=>{
+    if(window.__tarixMotion?.renderer!=='fallback')return;
+    if(posterJob)motion.cancelFrame(posterJob);posterJob=0;
+    posterX=posterTX=detail.x;posterY=posterTY=detail.y;
+    hero.style.setProperty('--studio-x', 40+posterX*18+'%');
+    hero.style.setProperty('--studio-y', 35+posterY*16+'%');
+    hero.style.setProperty('--rim-x', 77-posterX*10+'%');
+    hero.style.setProperty('--v9-poster-power', Math.min(1, detail.level*.8).toFixed(2));
+  });
   const animations = new Set();
   function track(animation) {
     animations.add(animation); debug.activeAnimations = animations.size;
@@ -149,7 +158,7 @@
   const currentPrint=$('#exhibition-print'), printMeter=$('.exhibition-meter');
   let visiblePrint='';
   function measure() {
-    sections = ['work','photography','about','contact'].map(id => {
+    sections = ['work','marcel','photography','about','contact'].map(id => {
       const element = $('#'+id), r = element.getBoundingClientRect();
       return { element, id, top:r.top+scrollY, height:r.height };
     });
@@ -163,7 +172,7 @@
     scrollJob = 0; debug.scrollFrames++;
     const y = scrollY, center = y + innerHeight*.52;
     posterRect=null;
-    if(!fine.matches&&window.__tarixMotion?.renderer==='fallback') {
+    if(!fine.matches&&hero.dataset.manualLight!=='true'&&window.__tarixMotion?.renderer==='fallback') {
       const progress=clamp(y/Math.max(1,$('#top').offsetHeight),0,1.4);
       posterTX=Math.sin(progress*2.4)*.72;posterTY=Math.sin(progress*1.6)*.38;wakePoster();
     }
@@ -219,7 +228,7 @@
   window.addEventListener('scroll',queueScroll,{passive:true});
   window.addEventListener('resize',measure,{passive:true});
   document.addEventListener('portfolio:layout',measure);
-  if('ResizeObserver' in window) { const ro=new ResizeObserver(measure);ro.observe(gallery); }
+  if('ResizeObserver' in window) { const ro=new ResizeObserver(measure);ro.observe(gallery);const stage=$('#marcel');if(stage)ro.observe(stage); }
 
   // Four actual film/shutter/exposure transitions, played at most once per chapter visit.
   const transition=document.createElement('div'); transition.className='cinematic-transition';
@@ -235,6 +244,14 @@
   }
   function playTransition(chapter) {
     if(!motion.canMove())return;
+    if (chapter === 'marcel') {
+      const light = $('.marcel-light');
+      if (light) {
+        track(light.animate([{ opacity: .45 }, { opacity: 1 }], {duration: 680, easing: 'cubic-bezier(.22,1,.36,1)'}));
+        debug.transitions.marcel = (debug.transitions.marcel || 0) + 1;
+      }
+      return;
+    }
     stopTransition();const token=effectToken;
     const effect={work:'burn',photography:'shutter',about:'exposure',contact:'sweep'}[chapter];
     transition.dataset.effect=effect;transition.classList.add('is-playing');
