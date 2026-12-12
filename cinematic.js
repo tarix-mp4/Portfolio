@@ -369,9 +369,11 @@
   document.addEventListener('click',event=>{
     const target=event.target.closest('button,a');if(!target||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
     let cue=null;
+    if(target.classList.contains('js-video') || target.matches('[data-marcel-open],.sound-toggle,[data-v9-reel]')) return;
     if(target.id==='blender-prop')cue='spin';else if(target.id==='ae-prop')cue='interface';
-    else if(target.classList.contains('js-video'))cue=target.dataset.project==='showreel'?'monitor':'ui';
-    else if(target.matches('[data-filter],[data-studio-gel],#view-toggle,#motion-toggle,.menu-toggle,.button,.text-link'))cue='ui';
+    else if(target.matches('[data-studio-gel]'))cue='material';
+    else if(target.matches('[data-filter]'))cue='interface';
+    else if(target.matches('#view-toggle,#motion-toggle,.menu-toggle,.button,.text-link'))cue='ui';
     if(cue)window.tarixSound?.play(cue);
   });
   function sync(){

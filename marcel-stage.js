@@ -112,8 +112,6 @@ function mountStage(stage) {
     open.setAttribute('aria-busy', 'true');
     openLabel.textContent = ' Preparing the stage…';
     announce('Loading Marcel’s model and animations.');
-    window.tarixPlayground?.play('focus');
-
     try {
       const module = await import('./assets/marcel/stage-viewer.js');
       viewer = await module.createViewer({
@@ -136,6 +134,7 @@ function mountStage(stage) {
       open.disabled = false;
       open.removeAttribute('aria-busy');
       stage.dataset.state = 'ready';
+      window.tarixSound?.play('stageOpen', {group:'marcel-stage'});
       setMode('play');
       adaptControls();
       viewer.resize();

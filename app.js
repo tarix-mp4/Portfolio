@@ -262,6 +262,7 @@
     const wasOpen = dialog.open;
     const keyBefore = routeKey();
     if (!showProject(key, options.trigger, options.autoplay !== false)) return false;
+    if (!options.historyDriven) window.tarixSound?.play(wasOpen ? 'monitor' : 'screenOpen', {group:'screening',gain:.92});
     if (!options.historyDriven && location.hash !== projectHash(key)) {
       const replaced = wasOpen && keyBefore;
       const state = replaced ? history.state : { ...history.state, tarixScreening: {
@@ -312,6 +313,8 @@
       const { tarixScreening, ...pageState } = history.state || {};
       history.replaceState(pageState, '', tarixScreening?.anchor || (key === 'showreel' ? '#hero-reel' : '#work'));
     }
+    window.tarixSound?.stop('screening');
+    window.tarixSound?.play('screenClose', {group:'screening-close',gain:.87});
     document.dispatchEvent(new Event('portfolio:project-close'));
   });
   dialog.addEventListener('click', event => {

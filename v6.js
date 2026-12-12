@@ -29,8 +29,8 @@
     debug.soundEnabled = enabled;
     debug.soundCues = sound?.state.played || {};
   }
-  async function playSound(kind) {
-    if (await sound?.play(kind)) debug.sounds++;
+  async function playSound(kind, options) {
+    if (await sound?.play(kind, options)) debug.sounds++;
   }
   soundToggles.forEach(toggle => toggle.addEventListener('click', () => sound?.setEnabled(!sound.state.enabled)));
   sound?.onChange(soundState); soundState();
@@ -97,7 +97,7 @@
         photoDialog.showModal(); root.classList.add('screening'); document.body.classList.add('dialog-open'); motion.notify();
         $('#photo-close').focus({ preventScroll: true });
       }
-      displayPhoto(Number(link.dataset.photo)); playSound('focus');
+      displayPhoto(Number(link.dataset.photo)); playSound('screenOpen',{group:'photo-dialog'});
     });
   });
   $('#photo-close').addEventListener('click', () => photoDialog.close());
@@ -117,6 +117,7 @@
   $('#photo-next').addEventListener('click', () => stepPhoto(1));
   photoDialog.addEventListener('close', () => {
     if (photoDialog.open) return;
+    sound?.stop('photo-dialog'); playSound('screenClose',{group:'photo-close',gain:.76});
     loadToken++; swipe = null; currentPrint=-1;discardOutgoing();viewerImage.removeAttribute('src');viewerImage.getAnimations().forEach(a => a.cancel());
     if (!$('#project-dialog').open) { root.classList.remove('screening'); document.body.classList.remove('dialog-open'); }
     motion.notify();
@@ -240,12 +241,13 @@
       releaseImpact=resolve;
       clapTimer=setTimeout(()=>{
         if(token!==clapToken){resolve();return;}
-        labelTake(activeDecision);activeDecision=null;playSound('clap');setTimeout(()=>{if(token===clapToken)playSound('reel');},120);clapper.classList.add('is-cutting');
+        labelTake(activeDecision);activeDecision=null;playSound('clap',{group:'clapper'});clapper.classList.add('is-cutting');
+        playSound('reel',{group:'clapper-reel',gain:.76});
         const next=bonusAngle+48;
         const spin = reelAnimation=bonus.animate([{transform:`rotateZ(${bonusAngle}deg)`},{transform:`rotateZ(${next}deg)`}],{duration:620,easing:'cubic-bezier(.22,1,.36,1)',fill:'forwards'});
         // Capture the completion before canceling the filled animation. A later
         // read of .finished can create a fresh promise that never resolves.
-        spin.finished.then(()=>{if(token===clapToken){bonusAngle=next;bonus.style.transform=`rotateZ(${bonusAngle}deg)`;spin.cancel();}}).catch(()=>{}).finally(resolve);
+        spin.finished.then(()=>{if(token===clapToken){bonusAngle=next;bonus.style.transform=`rotateZ(${bonusAngle}deg)`;spin.cancel();playSound('reelStop',{group:'clapper-reel-stop',gain:.62});}}).catch(()=>{}).finally(resolve);
       },235);
     });
     await Promise.all([hingeAnimation.finished.catch(()=>{}),impact]);
@@ -261,6 +263,7 @@
     queue.push(Math.random()<.25);syncClapper();runTake();
   });
   function cancelTake(){
+    sound?.stop('clapper'); sound?.stop('clapper-reel'); sound?.stop('clapper-reel-stop');
     clapToken++;clearTimeout(clapTimer);hingeAnimation?.cancel();reelAnimation?.cancel();releaseImpact?.();releaseImpact=null;
     numberAnimations.forEach(animation=>animation.cancel());numberAnimations.clear();
     clapper.classList.remove('is-cutting');clapActive=false;

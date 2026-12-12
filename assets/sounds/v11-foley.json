@@ -1,0 +1,110 @@
+{
+  "shutter": {
+    "label": "Shutter & flash",
+    "category": "Equipment",
+    "offset": 0.0,
+    "duration": 0.245
+  },
+  "clap": {
+    "label": "Clapperboard contact",
+    "category": "Equipment",
+    "offset": 0.257,
+    "duration": 0.255
+  },
+  "reel": {
+    "label": "Film transport start",
+    "category": "Equipment",
+    "offset": 0.524,
+    "duration": 0.505
+  },
+  "reelStop": {
+    "label": "Film transport stop",
+    "category": "Equipment",
+    "offset": 1.041,
+    "duration": 0.19
+  },
+  "spin": {
+    "label": "Bearing rotation",
+    "category": "Equipment",
+    "offset": 1.243,
+    "duration": 0.304
+  },
+  "material": {
+    "label": "Lighting gel change",
+    "category": "Equipment",
+    "offset": 1.559,
+    "duration": 0.318
+  },
+  "interface": {
+    "label": "Tactile selection",
+    "category": "Interface",
+    "offset": 1.889,
+    "duration": 0.107
+  },
+  "ui": {
+    "label": "Quiet button press",
+    "category": "Interface",
+    "offset": 2.008,
+    "duration": 0.09
+  },
+  "monitor": {
+    "label": "Monitor latch",
+    "category": "Interface",
+    "offset": 2.11,
+    "duration": 0.185
+  },
+  "focus": {
+    "label": "Focus confirmation",
+    "category": "Interface",
+    "offset": 2.307,
+    "duration": 0.172
+  },
+  "screenOpen": {
+    "label": "Screening room open",
+    "category": "Screening",
+    "offset": 2.491,
+    "duration": 0.392
+  },
+  "screenClose": {
+    "label": "Screening room close",
+    "category": "Screening",
+    "offset": 2.895,
+    "duration": 0.269
+  },
+  "stageOpen": {
+    "label": "Marcel’s stage opens",
+    "category": "Characters",
+    "offset": 3.176,
+    "duration": 0.476
+  },
+  "woodJoint": {
+    "label": "Marcel’s joint catches",
+    "category": "Characters",
+    "offset": 3.664,
+    "duration": 0.166
+  },
+  "marchStep": {
+    "label": "Marcel’s wooden footfall",
+    "category": "Characters",
+    "offset": 3.842,
+    "duration": 0.167
+  },
+  "catFound": {
+    "label": "Geralt discovery",
+    "category": "Characters",
+    "offset": 4.021,
+    "duration": 0.543
+  },
+  "catEscape": {
+    "label": "Cardboard spring and dash",
+    "category": "Characters",
+    "offset": 4.576,
+    "duration": 0.625
+  },
+  "catHeart": {
+    "label": "Geralt’s heart eyes",
+    "category": "Characters",
+    "offset": 5.213,
+    "duration": 0.407
+  }
+}

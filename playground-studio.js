@@ -91,7 +91,7 @@
   }
   on('flash', ({manual}) => { if (manual) mark('shutter'); });
   on('cut', () => mark('clapper'));
-  on('geralt-found', () => { play('focus'); mark('geralt'); });
+  on('geralt-found', () => { play('catFound', {group:'geralt'}); mark('geralt'); });
   on('discovery-reset', () => { found.clear(); signal(); });
   on('discovery-request', () => signal());
   document.addEventListener('DOMContentLoaded', () => signal(), {once:true});

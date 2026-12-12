@@ -19,7 +19,7 @@
   const director = $('#director-toggle'), hud = $('#director-hud'), rail = $('#v9-filmstrip');
   const details = $('#v9-chapters'), stripLinks = $$('.v9-film-links a', rail);
   let directorOn = false, take = 1;
-  const play = name => window.tarixSound?.play(name);
+  const play = (name, options) => window.tarixSound?.play(name, options);
   function paintChapter(change = false) {
     const n = pad(chapter.index + 1), label = $('span', stripLinks[chapter.index]).textContent;
     setText($('#v9-rail-number'), n + ' / ' + pad(stripLinks.length));
