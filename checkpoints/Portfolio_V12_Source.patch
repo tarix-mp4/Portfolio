@@ -1,0 +1,2354 @@
+# Portfolio V12 — source recovery checkpoint (not a deploy branch)
+# This patch updates the complete approved V11 source at 460098ad27cce4f67ba1fa02eaa0d0e9fd52465b.
+# The currently published v11-character-audio-overhaul GitHub branch predates that baseline.
+# Start with the verified V11 release or import the complete V12 Git bundle, then
+# apply this patch with git apply. Ship the already verified V12 release ZIP.
+# Expected V12 source commit: 14a7b4dace3d7d7d4e5424260c77b2f258f45dd9
+# No original media or credentials are included in this patch.
+
+diff --git a/app.js b/app.js
+index fe10937..69a1adb 100644
+--- a/app.js
++++ b/app.js
+@@ -16,35 +16,44 @@
+   const motionListeners = new Set();
+   const canMove = () => motionEnabled && !document.hidden && !root.classList.contains('screening');
+   function broadcastMotion() { motionListeners.forEach(listener => listener()); }
+-  // One native RAF dispatches the existing independent controllers. Each
+-  // controller still owns its pause/offscreen lifecycle and original timing.
+-  const frameJobs = new Map();
++  // Reuse both frame batches and let input place the cursor / pose before
++  // scene drawing. Tasks queued by a controller always belong to the next RAF.
++  const graphics = window.tarixGraphics;
++  let frameJobs = [new Map(),new Map()], executing = [new Map(),new Map()];
+   let nativeFrame = 0, frameId = 0;
+-  const frameDebug = { frames: 0, pending: 0 };
++  const frameDebug = { frames: 0, pending: 0, input: 0 };
+   Object.defineProperty(window, '__tarixScheduler', { value: frameDebug });
+-  function scheduleFrame(callback) {
++  function frameCount(){return frameJobs[0].size+frameJobs[1].size;}
++  function enqueueFrame(callback,lane) {
+     const id = ++frameId;
+-    frameJobs.set(id, callback);
+-    frameDebug.pending = frameJobs.size;
++    frameJobs[lane].set(id,callback);
++    frameDebug.pending=frameCount();
+     if (!nativeFrame) nativeFrame = window.requestAnimationFrame(flushFrames);
+     return id;
+   }
++  const scheduleFrame = cb=>enqueueFrame(cb,1);
++  const scheduleInputFrame = cb=>enqueueFrame(cb,0);
+   function cancelFrame(id) {
+-    frameJobs.delete(id);
+-    frameDebug.pending = frameJobs.size;
+-    if (!frameJobs.size && nativeFrame) {
++    frameJobs[0].delete(id);frameJobs[1].delete(id);
++    executing[0].delete(id);executing[1].delete(id);
++    frameDebug.pending=frameCount();
++    if (!frameDebug.pending && nativeFrame) {
+       window.cancelAnimationFrame(nativeFrame); nativeFrame = 0;
+     }
+   }
+   function flushFrames(now) {
+     nativeFrame = 0;
+-    const jobs = Array.from(frameJobs);
+-    jobs.forEach(([id]) => frameJobs.delete(id));
++    const next=executing;executing=frameJobs;frameJobs=next;
++    graphics?.pulse(now);
+     frameDebug.frames++;
+-    jobs.forEach(([, callback]) => {
+-      try { callback(now); } catch (error) { setTimeout(() => { throw error; }); }
+-    });
+-    frameDebug.pending = frameJobs.size;
++    frameDebug.input+=executing[0].size;
++    for(const batch of executing){
++      for(const callback of batch.values()){
++        try { callback(now); } catch (error) { setTimeout(() => { throw error; }); }
++      }
++      batch.clear();
++    }
++    frameDebug.pending=frameCount();
+   }
+   const projectData = JSON.parse($('#project-data').textContent);
+   const projectOrder = Object.keys(projectData);
+@@ -668,7 +677,8 @@
+     props.forEach(prop => { prop.rig = $('.prop-rig', prop.element); });
+     let autoFlash = true;
+     try { autoFlash = sessionStorage.getItem('tarix-flash-off') !== '1'; } catch (_) {}
+-    let visible = true, suspended = false, frame = 0, last = 0, lastPaint = 0;
++    let visible = !('IntersectionObserver' in window), suspended = false, frame = 0, last = 0, lastPaint = 0;
++    const paintGate=graphics?.gate();
+     let activeTime = 0, nextFlash = 2900, lastFlash = -10000, lastCapture = -10000, flashTimeout = 0;
+     let targetOrbit = 0, heroSpan = 1, compact = false, lastDegree = -1;
+     let targetPointerX = 0, targetPointerY = 0, pointerX = 0, pointerY = 0;
+@@ -762,7 +772,7 @@
+     function tick(now) {
+       frame = 0;
+       if (!running()) { debug.active = false; return; }
+-      if (now - lastPaint >= 15.5) {
++      if (paintGate ? paintGate(now,graphics.current.heroHz) : now - lastPaint >= 15.5) {
+         const dt = Math.min(42, now - last || 16.7);
+         last = lastPaint = now;
+         activeTime += dt;
+@@ -851,7 +861,7 @@
+       if (!active) { active = debug.active = true; root.classList.add('cursor-active'); }
+     }
+     function wake() {
+-      if (!frame) { frame = scheduleFrame(paint); debug.running = true; }
++      if (!frame) { frame = scheduleInputFrame(paint); debug.running = true; }
+     }
+     document.addEventListener('pointermove', event => {
+       if (event.pointerType !== 'mouse' || !allowed()) { if (active || frame) hide(); return; }
+@@ -1097,11 +1107,9 @@
+     }
+     const debug = { orbit: 0, renderer: 'fallback', active: false, frames: 0, dpr: 1, cpuMs: 0, triangles: 0, drawCalls: 0 };
+     Object.defineProperty(window, '__tarixMotion', { value: debug, configurable: true });
+-    // A browser hint, never a hardware requirement or a guarantee. Prefer
+-    // the discrete GPU on fine-pointer desktops; keep the mobile power path.
+-    const desktopGpu = finePointer.matches && window.innerWidth >= 820 &&
+-      (!navigator.deviceMemory || navigator.deviceMemory > 4);
+-    const powerPreference = desktopGpu ? 'high-performance' : 'low-power';
++    // Use the same hint for both 3D scenes. The browser/OS still chooses
++    // the actual adapter; the graphics tier comes from frame evidence.
++    const powerPreference = graphics?.current.name==='performance'?'low-power':'default';
+     debug.powerPreference = powerPreference;
+     let gl;
+     try {
+@@ -1111,12 +1119,13 @@
+       });
+     } catch (_) {}
+     if (!gl) {
++      graphics?.renderer('Sculpture','poster / no WebGL');
+       debug.reason = 'WebGL context is unavailable in this browser';
+       syncMaterialPoster();
+       document.addEventListener('portfolio:studio-grade', syncMaterialPoster);
+       canvas.hidden = true;
+       viewButton.hidden = false;
+-      let posterVisible = true;
++      let posterVisible = !('IntersectionObserver' in window);
+       function posterSync() { scene.classList.toggle('in-view', posterVisible && canMove()); }
+       viewButton.addEventListener('click', () => {
+         const wire = fallback.classList.toggle('is-wire');
+@@ -1131,8 +1140,9 @@
+       return;
+     }
+     let resources = null, frame = 0, lastTime = 0, lastPaint = 0, phase = 0;
+-    let inView = true, contextLost = false, pageSuspended = false;
+-    let width = 1, height = 1, quality = 1, slowFrames = 0;
++    let inView = !('IntersectionObserver' in window), contextLost = false, pageSuspended = false;
++    let width = 1, height = 1;
++    const drawGate=graphics?.gate();
+     let targetWire = 0, wire = 0;
+     let dragging = false, pointerId = null, px = 0, py = 0;
+     let targetX = 0, targetY = 0, dragX = 0, dragY = 0;
+@@ -1141,8 +1151,6 @@
+     let sentMetalRevision = -1, lightLevel = 1;
+     const model = new Float32Array(9);
+     const limited = (navigator.deviceMemory && navigator.deviceMemory <= 4) || window.innerWidth < 650;
+-    const maxDpr = limited ? 2.5 : 2;
+-    const pixelBudget = limited ? 1200000 : 2200000;
+     const tau = Math.PI * 2;
+     const rings = limited ? 128 : 192;
+     const strips = limited ? 24 : 36;
+@@ -1207,7 +1215,12 @@
+       precision mediump float;
+       uniform float uWire;
+       uniform float uMode;
+-      uniform vec2 uStudioLight;
++      uniform vec3 uKeyLight;
++      uniform vec3 uFillLight;
++      uniform vec3 uRimLight;
++      uniform vec3 uSoftbox;
++      uniform float uLightSweep;
++      uniform float uDetail;
+       uniform float uLightLevel;
+       uniform vec3 uMetal[7];
+       varying vec3 vPosition;
+@@ -1221,19 +1234,23 @@
+         vec3 N = normalize(vNormal);
+         if (!gl_FrontFacing) N = -N;
+         vec3 V = normalize(vec3(0.0, 0.0, 4.7) - vPosition);
+-        vec3 L = normalize(vec3(-0.8 + uStudioLight.x * 1.55, 1.0 - uStudioLight.y * 0.85, 1.4));
+-        vec3 L2 = normalize(vec3(1.1 - uStudioLight.x * 0.5, -0.35 + uStudioLight.y * 0.25, 0.7));
+-        vec3 rimLight = normalize(vec3(1.7 - uStudioLight.x * 0.6, 0.55 + uStudioLight.y * 0.4, -0.15));
++        vec3 L = uKeyLight;
++        vec3 L2 = uFillLight;
+         vec3 R = reflect(-V, N);
+         float diffuse = max(dot(N, L), 0.0);
+         float fill = max(dot(N, L2), 0.0);
+-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
++        float fresnelBase = 1.0 - max(dot(N, V), 0.0);
++        float fresnel = fresnelBase * fresnelBase * fresnelBase;
+         float broad = pow(max(dot(N, normalize(L + V)), 0.0), 22.0);
+         float sharp = pow(max(dot(N, normalize(L2 + V)), 0.0), 85.0);
+-        float softbox = smoothstep(0.45, 0.92, dot(R, normalize(vec3(-0.4 + uStudioLight.x * 0.9, 0.8 - uStudioLight.y * 0.55, 0.9))));
+-        float band = smoothstep(0.89, 1.0, cos(R.x * 3.8 + R.z * 2.4 + uStudioLight.x * 0.45));
+-        float rim = pow(max(dot(N, rimLight), 0.0), 1.8) * fresnel;
+-        float rib = 0.985 + 0.015 * cos(vUV.y * 360.0);
++        float softbox = smoothstep(0.45, 0.92, dot(R, uSoftbox));
++        float band = 0.0;
++        float rib = 0.993;
++        if (uDetail > 0.5) {
++          band = smoothstep(0.89, 1.0, cos(R.x * 3.8 + R.z * 2.4 + uLightSweep));
++          rib = 0.985 + 0.015 * cos(vUV.y * 360.0);
++        }
++        float rim = pow(max(dot(N, uRimLight), 0.0), 1.8) * fresnel;
+         vec3 bright = uMetal[2];
+         vec3 color = uMetal[0] + uMetal[1] * (diffuse * 0.88 * uLightLevel + fill * 0.2);
+         color += bright * ((broad * 0.50 + sharp * 0.40 + softbox * 0.72) * uLightLevel + band * 0.08);
+@@ -1286,7 +1303,7 @@
+       }
+       const indices = indexBuffer(triangles), lineIndices = indexBuffer(wires);
+       const uniforms = {};
+-      ['uModel', 'uAspect', 'uScale', 'uFloat', 'uShift', 'uWire', 'uMode', 'uStudioLight', 'uLightLevel'].forEach(name => { uniforms[name] = gl.getUniformLocation(program, name); });
++      ['uModel','uAspect','uScale','uFloat','uShift','uWire','uMode','uKeyLight','uFillLight','uRimLight','uSoftbox','uLightSweep','uDetail','uLightLevel'].forEach(name => { uniforms[name] = gl.getUniformLocation(program, name); });
+       uniforms.metal = gl.getUniformLocation(program, 'uMetal[0]');
+       sentMetalRevision = -1; // A restored context has new uniform storage.
+       gl.clearColor(0, 0, 0, 0);
+@@ -1294,7 +1311,8 @@
+       gl.disable(gl.CULL_FACE);
+       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+       debug.renderer = 'webgl'; debug.triangles = triangles.length / 3;
+-      return { program, uniforms, indices, lineIndices, buffers };
++      graphics?.renderer('Sculpture','WebGL 1',gl);
++      return { program, uniforms, indices, lineIndices, buffers, lightX:NaN,lightY:NaN,detail:-1 };
+     }
+     function orient(x, y, z) {
+       const cx = Math.cos(x), sx = Math.sin(x), cy = Math.cos(y), sy = Math.sin(y), cz = Math.cos(z), sz = Math.sin(z);
+@@ -1319,7 +1337,17 @@
+       gl.uniform1f(uniforms.uWire, wire);
+       const lightX = !canMove() ? manualLight.x : studioX;
+       const lightY = !canMove() ? manualLight.y : studioY;
+-      gl.uniform2f(uniforms.uStudioLight, lightX, lightY);
++      if(resources.lightX!==lightX||resources.lightY!==lightY){
++        const put=(slot,x,y,z)=>{const m=1/Math.hypot(x,y,z);gl.uniform3f(slot,m*x,m*y,m*z);};
++        put(uniforms.uKeyLight,-.8+lightX*1.55,1-lightY*.85,1.4);
++        put(uniforms.uFillLight,1.1-lightX*.5,-.35+lightY*.25,.7);
++        put(uniforms.uRimLight,1.7-lightX*.6,.55+lightY*.4,-.15);
++        put(uniforms.uSoftbox,-.4+lightX*.9,.8-lightY*.55,.9);
++        gl.uniform1f(uniforms.uLightSweep,lightX*.45);
++        resources.lightX=lightX;resources.lightY=lightY;
++      }
++      const detail=graphics?.current.detail??2;
++      if(resources.detail!==detail){gl.uniform1f(uniforms.uDetail,detail);resources.detail=detail;}
+       gl.uniform1f(uniforms.uLightLevel, !canMove() ? manualLight.level : lightLevel);
+       debug.lightLevel = !canMove() ? manualLight.level : lightLevel;
+       sampleMetal(started, !canMove());
+@@ -1344,6 +1372,7 @@
+         gl.drawElements(gl.LINES, wires.length, gl.UNSIGNED_SHORT, 0); calls++;
+       }
+       debug.orbit = orbit; debug.frames++; debug.drawCalls = calls; debug.cpuMs = performance.now() - started;
++      graphics?.draw('Sculpture',started,debug.cpuMs,canvas,calls,debug.triangles,'WebGL 1');
+     }
+     function running() { return canMove() && inView && !contextLost && !pageSuspended && resources; }
+     function stop() {
+@@ -1356,7 +1385,7 @@
+       // 60fps ceiling for this decorative scene; page scrolling remains native
+       // and uses the display's refresh rate. Never catch up after suspension.
+       const paintDelta = now - lastPaint;
+-      if (paintDelta >= 15.5) {
++      if (drawGate ? drawGate(now,graphics.current.heroHz) : paintDelta >= 15.5) {
+         const dt = Math.min(42, now - lastTime || 16.7);
+         lastTime = now; lastPaint = now;
+         const easing = 1 - Math.exp(-dt * .009);
+@@ -1376,13 +1405,6 @@
+         wire += (targetWire - wire) * (1 - Math.exp(-dt * .007));
+         if (Math.abs(targetWire - wire) < .001) wire = targetWire;
+         draw();
+-        // Sustained slow frames reduce resolution, never increase loop workload.
+-        if (paintDelta > 28) slowFrames++; else slowFrames = Math.max(0, slowFrames - 1);
+-        // Preserve a sharp mobile drawing buffer. Only sustained < 20fps
+-        // warrants a small reduction, and never below 2x on high-DPI phones.
+-        if (slowFrames > 90 && paintDelta > 50 && quality > .8) {
+-          quality = Math.max(.8, quality * .9); slowFrames = 0; resize();
+-        }
+       }
+       debug.active = true;
+       frame = scheduleFrame(tick);
+@@ -1398,13 +1420,12 @@
+       const rect = scene.getBoundingClientRect();
+       studioBounds = rect;
+       width = rect.width; height = rect.height;
+-      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr,
+-        Math.sqrt(pixelBudget / Math.max(1, width * height))) * quality;
+-      const w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
++      if(!width||!height)return;
++      const [w,h]=graphics?.buffer(width,height,'hero')??[Math.round(width),Math.round(height)];
+       if (canvas.width !== w || canvas.height !== h) {
+         canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h);
+       }
+-      debug.dpr = dpr;
++      debug.dpr = w/width;
+       if (!document.hidden && inView) draw();
+     }
+     function fallbackMode() {
+@@ -1412,6 +1433,7 @@
+       viewButton.hidden = false; hint.hidden = true;
+       if (targetWire) loadWirePoster();
+       debug.renderer = 'fallback';
++      graphics?.renderer('Sculpture','poster / WebGL unavailable');
+       syncMaterialPoster();
+     }
+     viewButton.addEventListener('click', () => {
+@@ -1475,6 +1497,7 @@
+       } catch (_) { fallbackMode(); }
+     });
+     motionListeners.add(sync);
++    graphics?.onChange(resize);
+     window.addEventListener('pagehide', () => { pageSuspended = true; stop(); });
+     window.addEventListener('pageshow', () => { pageSuspended = false; sync(); });
+     if ('IntersectionObserver' in window) new IntersectionObserver(entries => {
+@@ -1520,7 +1543,7 @@
+   }
+   // V6 shares the existing dispatcher and motion lifecycle; no second RAF loop.
+   Object.defineProperty(window, 'tarixV6Motion', { value: Object.freeze({
+-    scheduleFrame, cancelFrame, canMove, paintStudioAir, framePointer,
++    scheduleFrame, scheduleInputFrame, cancelFrame, canMove, paintStudioAir, framePointer,
+     motionAllowed: () => motionEnabled && !document.hidden,
+     onChange: listener => { motionListeners.add(listener); return () => motionListeners.delete(listener); },
+     notify: broadcastMotion,
+diff --git a/assets/marcel/canvas-renderer.js b/assets/marcel/canvas-renderer.js
+index e7ec8f6..8d20d4a 100644
+--- a/assets/marcel/canvas-renderer.js
++++ b/assets/marcel/canvas-renderer.js
+@@ -4,8 +4,16 @@ import { Matrix4 } from 'three';
+ 
+ const matrix = new Matrix4();
+ const inverseBind = new Matrix4();
+-const linear = x => x / 255 <= .04045 ? x / 3294.6 : ((x / 255 + .055) / 1.055) ** 2.4;
+-const toDisplay = x => Math.max(0, Math.min(255, (x < .0031308 ? x * 12.92 : x ** (1 / 2.4) * 1.055 - .055) * 255));
++const texLinear=Float32Array.from({length:256},(_,i)=>i/255<=.04045?i/3294.6:((i/255+.055)/1.055)**2.4);
++// The rendered image is 8-bit already. Tables replace four exponentials per
++// vertex, with sub-code differences under this model's lighting.
++const LUT=8192;
++const display=Uint8Array.from({length:LUT+1},(_,i)=>{
++  const x=i/LUT;
++  return Math.round((x<.0031308?12.92*x:1.055*x**(1/2.4)-.055)*255);
++});
++const specular=Float32Array.from({length:2049},(_,i)=>(i/2048)**21);
++const toDisplay=x=>display[x>=1?LUT:x<=0?0:(x*LUT+.5)|0];
+ function texturePixels(map) {
+   if (!map?.image) return null;
+   try {
+@@ -26,6 +34,7 @@ export class PuppetCanvasRenderer {
+     this.parts = [];
+     this.pv = new Matrix4();
+     const textures = new Map();
++    const layouts=new Map();
+     model.traverse(object => {
+       const a = object.geometry?.attributes;
+       if (!object.isMesh || !a?.position || Array.isArray(object.material)) return;
+@@ -36,30 +45,38 @@ export class PuppetCanvasRenderer {
+       const tex = textures.get(m.map), color = [m.color.r, m.color.g, m.color.b];
+       for (let v = 0; v < count; v++) {
+         const k = v * 3;
+-        const c = a.color ? [a.color.getX(v), a.color.getY(v), a.color.getZ(v)] : [1, 1, 1];
+-        for (let j = 0; j < 3; j++) colors[k + j] = color[j] * c[j];
++        colors[k]=color[0]*(a.color?a.color.getX(v):1);
++        colors[k+1]=color[1]*(a.color?a.color.getY(v):1);
++        colors[k+2]=color[2]*(a.color?a.color.getZ(v):1);
+         if (!tex || !a.uv) continue;
+         const [pixels, w, h, flip] = tex;
+         const s = ((a.uv.getX(v) % 1) + 1) % 1;
+         const u = ((a.uv.getY(v) % 1) + 1) % 1;
+         const y = flip ? 1 - u : u;
+         const ix = (Math.min(h - 1, Math.floor(h * y)) * w + Math.min(w - 1, Math.floor(w * s))) * 4;
+-        for (let j = 0; j < 3; j++) colors[k + j] *= linear(pixels[ix + j]);
++        for (let j = 0; j < 3; j++) colors[k + j] *= texLinear[pixels[ix + j]];
++      }
++      let storage={id:0,transforms:Array.from({length:object.skeleton?.bones.length||1},()=>new Matrix4())};
++      if(object.skeleton){
++        const peers=layouts.get(object.skeleton)||[];
++        const previous=peers.find(x=>x.mesh.parent===object.parent&&x.mesh.bindMatrix.equals(object.bindMatrix));
++        if(previous)storage=previous.storage;
++        else{peers.push({mesh:object,storage});layouts.set(object.skeleton,peers);}
+       }
+       this.parts.push({
+-        object, colors,
++        object, colors,storage,
+         positions: a.position.array, normals: a.normal.array,
+         indices: object.geometry.index?.array || Uint32Array.from({ length: count }, (_, i) => i),
+         joints: a.skinIndex ? Uint8Array.from({ length: count }, (_, i) => a.skinIndex.getX(i)) : null,
+-        transforms: Array.from({ length: object.skeleton?.bones.length || 1 }, () => new Matrix4()),
+         xy: new Float32Array(count * 3), lit: new Uint8Array(count * 3),
+         delta: object.geometry.morphAttributes.position?.[0]?.array,
+       });
+     });
++    this.frame=0;this.triangles=this.parts.reduce((n,p)=>n+p.indices.length/3,0);
+   }
+ 
+-  size(width, height) {
+-    const max = 550, scale = Math.min(1, max / Math.max(width, height));
++  size(width, height, max=550) {
++    const scale = Math.min(1, max / Math.max(width, height));
+     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+     if (w === this.cv.width && h === this.cv.height && this.image) return;
+     this.cv.width = w; this.cv.height = h;
+@@ -70,10 +87,10 @@ export class PuppetCanvasRenderer {
+ 
+   dispose() { this.ctx.clearRect(0, 0, this.cv.width, this.cv.height); this.parts.length = 0; }
+ 
+-  render(camera) {
++  render(camera, update=true) {
+     if (!this.image) return;
+-    this.model.updateMatrixWorld(true);
+-    camera.updateMatrixWorld(true);
++    if(update){this.model.updateMatrixWorld(true);camera.updateMatrixWorld(true);}
++    const stamp=++this.frame;
+     const cv = this.cv, W = cv.width, H = cv.height, W2 = W / 2, H2 = H / 2;
+     const M = this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
+     const zbuf = this.depth, pixels = this.pixels;
+@@ -85,15 +102,18 @@ export class PuppetCanvasRenderer {
+     for (const part of this.parts) {
+       const o = part.object, w = o.morphTargetInfluences?.[0] || 0;
+       if (!o.visible || (part.delta && w < .0001)) continue;
+-      const { transforms, positions:P, normals:N, indices:I, joints:J, colors:C, xy:V, lit:L, delta:D } = part;
+-      if (J) {
++      const {storage,positions:P,normals:N,indices:I,joints:J,colors:C,xy:V,lit:L,delta:D}=part;
++      const {transforms}=storage;
++      if (J&&storage.id!==stamp) {
++        storage.id=stamp;
+         const s = o.skeleton;
+         for (let i = 0; i < transforms.length; i++) {
+           matrix.multiplyMatrices(s.bones[i].matrixWorld, s.boneInverses[i]);
+           inverseBind.multiplyMatrices(o.bindMatrixInverse, matrix).multiply(o.bindMatrix);
+           transforms[i].multiplyMatrices(o.matrixWorld, inverseBind);
+         }
+-      } else transforms[0].copy(o.matrixWorld);
++      } else if(!J)transforms[0].copy(o.matrixWorld);
++      const metal=.018+.16*o.material.metalness;
+       for (let v = 0, i = 0; i < P.length; v++, i += 3) {
+         const A = transforms[J ? J[v] : 0].elements;
+         const vx = P[i] + (D ? w * D[i] : 0), vy = P[i+1] + (D ? w * D[i+1] : 0), vz = P[i+2] + (D ? w * D[i+2] : 0);
+@@ -106,7 +126,7 @@ export class PuppetCanvasRenderer {
+         const nz=A[2]*N[i]+A[6]*N[i+1]+A[10]*N[i+2];
+         const key=Math.max(0,nx*lx+ny*ly+nz*lz)*.73, fill=Math.max(0,nx*.68+ny*.31+nz*.66)*.30;
+         const rim=Math.max(0,nx*.44+ny*.60-nz*.67)*.40;
+-        const spec=Math.max(0,(nx*hx+ny*hy+nz*hz)/hl)**21*(.018+.16*o.material.metalness);
++        const spec=specular[Math.min(2048,Math.max(0,((nx*hx+ny*hy+nz*hz)/hl*2048+.5)|0))]*metal;
+         const ambient=.34+Math.max(0,ny)*.13;
+         L[i]=toDisplay(C[i]*(ambient+key*1.09+fill*.88+rim*1.1)+spec);
+         L[i+1]=toDisplay(C[i+1]*(ambient+key+fill+rim*.94)+spec*.91);
+diff --git a/assets/marcel/pose-rig.js b/assets/marcel/pose-rig.js
+new file mode 100644
+index 0000000..b13614a
+--- /dev/null
++++ b/assets/marcel/pose-rig.js
+@@ -0,0 +1,195 @@
++import {Euler,MathUtils,Quaternion,Raycaster,Vector2,Vector3} from 'three';
++
++const {clamp,degToRad,radToDeg}=MathUtils;
++export const limits=Object.freeze({
++  Head:[[-34,33],[-54,54],[-22,22]], Hat:[[-19,22],[-22,22],[-17,17]],
++  Torso:[[-18,32],[-28,28],[-17,17]],
++  'Shoulder.L':[[-86,65],[-47,47],[-9,99]], 'Shoulder.R':[[-86,65],[-47,47],[-99,9]],
++  'Elbow.L':[[-113,0],[0,0],[0,0]],'Elbow.R':[[-113,0],[0,0],[0,0]],
++  'Hand.L':[[-28,28],[-39,39],[-21,21]],'Hand.R':[[-28,28],[-39,39],[-21,21]],
++  'Hip.L':[[-58,38],[-23,23],[-6,33]],'Hip.R':[[-58,38],[-23,23],[-33,6]],
++  'Knee.L':[[0,82],[0,0],[0,0]],'Knee.R':[[0,82],[0,0],[0,0]],
++  'Foot.L':[[-27,29],[-18,18],[-14,14]],'Foot.R':[[-27,29],[-18,18],[-14,14]],
++});
++export const posedParts=Object.freeze(Object.keys(limits));
++export const isHinge=name=>name.startsWith('Elbow.')||name.startsWith('Knee.');
++const v=(x,y,z)=>new Vector3(x,y,z);
++const X=v(1,0,0),Y=v(0,1,0),Z=v(0,0,1);
++
++// Volumes follow measured rigid-bone bounds in the approved GLB, in the
++// bind anatomical axes (+Y up, +Z forward). They do not alter the model.
++const shape=(bone,name,x,y,z,rx,ry,rz,tube=false)=>({bone,name,center:v(x,y,z),half:v(rx,ry,rz),tube});
++const shapes=[
++  shape('Head','Head',0,.322,-.005,.342,.351,.355),
++  shape('Hat','Hat',0,.360,-.132,.329,.406,.327,true),
++  shape('Hat','Hat',0,-.014,-.129,.397,.054,.348),
++  shape('Torso','Torso',0,.377,-.007,.443,.383,.265),
++  shape('Pelvis','Torso',0,-.099,.005,.345,.224,.252),
++  shape('Neck','Head',0,0,0,.112,.070,.111),
++];
++for(const side of ['L','R']){
++  const a=name=>name+'.'+side;
++  shapes.push(
++    shape(a('Eye'),a('Eye'),0,0,.012,.105,.103,.102),
++    shape(a('Shoulder'),a('Shoulder'),0,-.093,0,.144,.130,.141),
++    shape(a('Shoulder'),a('Shoulder'),0,-.320,0,.106,.245,.114,true),
++    shape(a('Elbow'),a('Elbow'),0,-.192,0,.102,.255,.111,true),
++    shape(a('Hand'),a('Hand'),0,-.026,0,.085,.116,.086),
++    shape(a('Hip'),a('Hip'),0,-.246,0,.146,.278,.145,true),
++    shape(a('Knee'),a('Knee'),0,-.151,0,.116,.215,.125,true),
++    shape(a('Foot'),a('Foot'),0,-.079,.098,.139,.128,.222),
++  );
++}
++
++function intersect(o,d,r,padding,tube){
++  const rx=r.x+padding,ry=r.y+padding,rz=r.z+padding;
++  const qx=o.x/rx,qy=o.y/ry,qz=o.z/rz;
++  const dx=d.x/rx,dy=d.y/ry,dz=d.z/rz;
++  if(tube){
++    let hit=Infinity;
++    if(Math.abs(dy)>1e-6)for(const y of [-1,1]){
++      const t=(y-qy)/dy;
++      if(t>=0&&(qx+t*dx)**2+(qz+t*dz)**2<=1)hit=Math.min(hit,t);
++    }
++    const a=dx*dx+dz*dz,b=qx*dx+qz*dz,c=qx*qx+qz*qz-1;
++    const det=b*b-a*c;
++    if(a>1e-9&&det>=0){const g=Math.sqrt(det);
++      for(const t of [(-b-g)/a,(-b+g)/a])if(t>=0&&Math.abs(qy+t*dy)<=1)hit=Math.min(hit,t);
++    }
++    return hit;
++  }
++  const a=dx*dx+dy*dy+dz*dz,b=qx*dx+qy*dy+qz*dz,c=qx*qx+qy*qy+qz*qz-1;
++  const det=b*b-a*c;
++  if(det<0||a<1e-9)return Infinity;
++  const g=Math.sqrt(det),first=(-b-g)/a;
++  if(first>=0)return first;
++  const end=(-b+g)/a;return end>=0?end:Infinity;
++}
++function arc(u,v,r,out){
++  const x=u/r,y=v/r,len=x*x+y*y;
++  // Hybrid sphere/hyperbola stays smooth beyond the artwork and pivot.
++  const z=len<.50?Math.sqrt(1-len):.50/Math.sqrt(len);
++  return out.set(x,y,z).normalize();
++}
++
++export function createPoseRig(rest,camera,updateWorld){
++  const posed=new Map(posedParts.map(name=>[name,[0,0,0]]));
++  const ray=new Raycaster(), ndc=new Vector2();
++  const inv=new Quaternion(), world=new Quaternion(), tempQ=new Quaternion(), e=new Euler(0,0,0,'YXZ');
++  const loc=new Vector3(),o=new Vector3(),d=new Vector3(),temp=new Vector3(),forward=new Vector3(),view=new Vector3();
++  const ready=shapes.map(s=>({...s,b:rest.get(s.bone)})).filter(s=>s.b);
++  // Store anatomical degrees once. Rendering, sliders, resize and Free Pose
++  // all read the same values; mixer output is never read back into this store.
++  const get=name=>posed.get(name)?.slice()??null;
++  function set(name,angles){
++    const target=posed.get(name),range=limits[name];
++    if(!target)return null;
++    let changed=false;
++    for(let i=0;i<3;i++){
++      const x=Number(angles[i]), next=Number.isFinite(x)?clamp(x,range[i][0],range[i][1]):target[i];
++      changed ||=Math.abs(next-target[i])>1e-5;
++      target[i]=Math.abs(next)<1e-5?0:next;
++    }
++    return {value:target.slice(),changed};
++  }
++  function apply(name,angles=posed.get(name)){
++    const r=rest.get(name);
++    if(!r||!angles)return;
++    e.set(degToRad(angles[0]),degToRad(angles[1]),degToRad(angles[2]),'YXZ');
++    tempQ.setFromEuler(e);
++    r.bone.quaternion.copy(r.rotation).multiply(inv.copy(r.inverse).multiply(tempQ).multiply(r.orientation));
++  }
++  function applyAll(){for(const [name,a] of posed)apply(name,a);}
++  function reset(){for(const a of posed.values())a.fill(0);}
++  function any(){for(const a of posed.values())if(a.some(v=>v!==0))return true;return false;}
++  function snapshot(){return Object.fromEntries([...posed].map(([j,a])=>[j,a.map(v=>Number(v.toFixed(2)))]));}
++  function frame(r,out){
++    return r.bone.parent.getWorldQuaternion(out).multiply(r.rotation).multiply(r.inverse);
++  }
++  function anatomy(r,out){return r.bone.getWorldQuaternion(out).multiply(r.inverse);}
++  function pick(cx,cy,rect,touch=false){
++    if(!rect.width||!rect.height)return null;
++    const x=(cx-rect.left)/rect.width,y=(cy-rect.top)/rect.height;
++    if(x<0||x>1||y<0||y>1)return null;
++    updateWorld();ndc.set(x*2-1,1-y*2);ray.setFromCamera(ndc,camera);
++    const face=anatomy(rest.get('Head'),world);
++    forward.copy(Z).applyQuaternion(face);
++    const facing=forward.dot(view.copy(Z).applyQuaternion(camera.quaternion));
++    const scale=(camera.top-camera.bottom)/(camera.zoom*rect.height);
++    let body=null,bodyDepth=Infinity,eye=null,eyeDepth=Infinity,edge=null,edgeDepth=Infinity;
++    for(const s of ready){
++      const isEye=s.name.startsWith('Eye.');
++      if(isEye&&facing<.26)continue;
++      const b=s.b;
++      b.bone.getWorldPosition(loc);
++      inv.copy(anatomy(b,world)).invert();
++      o.copy(ray.ray.origin).sub(loc).applyQuaternion(inv).sub(s.center);
++      d.copy(ray.ray.direction).applyQuaternion(inv);
++      const t=intersect(o,d,s.half,isEye?Math.min(.023,scale*2.0):0,s.tube);
++      if(isEye){if(t<eyeDepth){eyeDepth=t;eye=s.name;}continue;}
++      if(t<bodyDepth){bodyDepth=t;body=s.name;}
++      if(t===Infinity&&bodyDepth===Infinity){
++        const halo=intersect(o,d,s.half,Math.min(.061,scale*(touch?7:4)),s.tube);
++        if(halo<edgeDepth){edgeDepth=halo;edge=s.name;}
++      }
++    }
++    let name=body||edge,depth=body?bodyDepth:edgeDepth;
++    // The shell is a proxy for the head silhouette; the visible socket
++    // has priority only where its surface is close and the face is visible.
++    if(eye&&(eyeDepth<=depth+.028||(name==='Head'&&eyeDepth<depth+.128&&facing>.37))){
++      name=eye;depth=eyeDepth;
++    }
++    return name?{name,world:ray.ray.at(depth,new Vector3())}:null;
++  }
++  function marker(name){
++    if(!rest.has(name))return null;
++    updateWorld();
++    const visual=ready.find(s=>s.name===name&&s.bone===name);
++    if(visual){
++      const b=visual.b;
++      temp.copy(visual.center).applyQuaternion(anatomy(b,world)).add(b.bone.getWorldPosition(loc));
++    }else rest.get(name).bone.getWorldPosition(temp);
++    temp.project(camera);
++    return {x:(temp.x+1)*.5,y:(1-temp.y)*.5};
++  }
++  function grab(name,rect,cx,cy,hit,initial=get(name)){
++    if(!initial||!rect.height||!rect.width)return null;
++    updateWorld();
++    const r=rest.get(name);
++    const basis=frame(r,new Quaternion()), toBone=basis.clone().invert();
++    const cam=camera.quaternion.clone(), invCam=cam.clone().invert();
++    const pivot=r.bone.getWorldPosition(new Vector3()),screen=pivot.clone().project(camera);
++    const sx=rect.left+(screen.x+1)*rect.width*.5,sy=rect.top+(1-screen.y)*rect.height*.5;
++    const u=cx-sx,y=sy-cy,distance=Math.hypot(u,y);
++    const radius=clamp(Math.max(rect.height*.21,distance*1.19),56,210);
++    const arm=arc(u,y,radius,new Vector3());
++    const startQ=new Quaternion().setFromEuler(new Euler(degToRad(initial[0]),degToRad(initial[1]),degToRad(initial[2]),'YXZ'));
++    let hinge=null;
++    if(isHinge(name)){
++      const axis=X.clone().applyQuaternion(basis);
++      const offset=hit?hit.clone().sub(pivot):v(0,-.28,0).applyQuaternion(anatomy(r,world));
++      if(offset.lengthSq()<.018)offset.copy(Y).negate().applyQuaternion(anatomy(r,world)).multiplyScalar(.27);
++      const tangent=axis.clone().cross(offset);
++      const tx=tangent.dot(X.clone().applyQuaternion(cam)),ty=-tangent.dot(Y.clone().applyQuaternion(cam));
++      const magnitude=Math.hypot(tx,ty),projection=magnitude/Math.max(.085,tangent.length());
++      hinge={tx:magnitude>.0001?tx/magnitude:0,ty:magnitude>.0001?ty/magnitude:1,
++        confidence:clamp((projection-.07)/.36,0,1),gain:clamp(500/rect.height,.62,1.43)*.74};
++    }
++    return {name,initial,cx,cy,u,y,radius,arm,basis,toBone,cam,invCam,startQ,hinge};
++  }
++  const endBall=new Vector3(),spin=new Quaternion();
++  function drag(g,dx,dy){
++    const {name,initial,hinge}=g;
++    if(hinge){
++      const projected=dx*hinge.tx+dy*hinge.ty;
++      const fallback=dy+dx*(name.endsWith('.L')?-.23:.23);
++      return [initial[0]+(projected*hinge.confidence+fallback*(1-hinge.confidence))*hinge.gain,0,0];
++    }
++    arc(g.u+dx,g.y-dy,g.radius,endBall);
++    spin.setFromUnitVectors(g.arm,endBall).premultiply(g.cam).multiply(g.invCam);
++    spin.premultiply(g.toBone).multiply(g.basis).multiply(g.startQ);
++    e.setFromQuaternion(spin,'YXZ');
++    return [radToDeg(e.x),radToDeg(e.y),radToDeg(e.z)];
++  }
++  return {get,set,apply,applyAll,reset,any,snapshot,pick,marker,grab,drag,anatomy,frame};
++}
+diff --git a/assets/marcel/stage-viewer.js b/assets/marcel/stage-viewer.js
+index 89ed500..5081597 100644
+--- a/assets/marcel/stage-viewer.js
++++ b/assets/marcel/stage-viewer.js
+@@ -1,370 +1,310 @@
+ import {
+-  AnimationMixer, Box3, DirectionalLight, Euler, HemisphereLight, LoopOnce, MathUtils,
+-  OrthographicCamera, Quaternion, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3,
++  AnimationMixer, Box3, DirectionalLight, HemisphereLight, LoopOnce, MathUtils,
++  OrthographicCamera, Quaternion, Scene, SRGBColorSpace, Vector3,
+   WebGLRenderer, AgXToneMapping,
+ } from 'three';
+-import { GLTFLoader } from './vendor/loaders/GLTFLoader.js';
++import {GLTFLoader} from './vendor/loaders/GLTFLoader.js';
++import {createPoseRig} from './pose-rig.js';
+ 
+-const clips = ['Idle', 'Wave', 'Bow', 'March', 'Look Around', 'Hat Tip'];
+-const initial = { yaw:.16, pitch:.13, zoom:1 };
+-const minZoom=.88, maxZoom=1.21;
+-const smooth = (x) => { x=MathUtils.clamp(x,0,1); return x*x*(3-2*x); };
+-const limits = Object.freeze({
+-  Head:[[-21,21],[-37,37],[-13,13]], Torso:[[-12,28],[-17,17],[-12,12]], Hat:[[-14,20],[-18,18],[-15,15]],
+-  'Shoulder.L':[[-63,38],[-32,32],[-8,67]], 'Shoulder.R':[[-63,38],[-32,32],[-67,8]],
+-  'Elbow.L':[[-102,0],[0,0],[0,0]], 'Elbow.R':[[-102,0],[0,0],[0,0]],
+-  'Hand.L':[[-18,18],[-25,25],[-15,15]], 'Hand.R':[[-18,18],[-25,25],[-15,15]],
+-  'Hip.L':[[-40,27],[-12,12],[-4,21]], 'Hip.R':[[-40,27],[-12,12],[-21,4]],
+-  'Knee.L':[[0,58],[0,0],[0,0]], 'Knee.R':[[0,58],[0,0],[0,0]],
+-  'Foot.L':[[-21,23],[-10,10],[-12,12]], 'Foot.R':[[-21,23],[-10,10],[-12,12]],
+-});
+-const jointKey = object => object.userData.name || object.name;
++const clips=['Idle','Wave','Bow','March','Look Around','Hat Tip'];
++const initial={yaw:.16,pitch:.13,zoom:1};
++const minZoom=.88,maxZoom=1.31;
++const {clamp,radToDeg}=MathUtils;
++const smooth=x=>{x=clamp(x,0,1);return x*x*(3-2*x);};
++const key=o=>o.userData.name||o.name;
++const zero=[0,0,0];
+ 
+-export async function createViewer(options) {
+-  const { canvas, surface, onFinished, onContextLoss, onZoom, scheduleFrame, cancelFrame, onBlink=()=>{} }=options;
+-  let gpu, cpu, gltf;
+-  try {
+-    const context=canvas.getContext('webgl2',{alpha:true,antialias:!options.light,powerPreference:'low-power'});
++export async function createViewer(options){
++  const {canvas,surface,onFinished,onContextLoss,onZoom,scheduleFrame,cancelFrame,onBlink=()=>{}}=options;
++  const graphics=window.tarixGraphics;
++  const gate=graphics?.gate(), coarse=matchMedia('(pointer: coarse)');
++  let gpu,cpu,gltf,context;
++  try{
++    context=canvas.getContext('webgl2',{alpha:true,antialias:!options.light,
++      powerPreference:graphics?.current.name==='performance'?'low-power':'default'});
+     if(context)gpu=new WebGLRenderer({canvas,context,alpha:true,antialias:!options.light});
+-  } catch { /* Existing still fallback remains available if both renderers fail. */ }
+-  const light = options.light || !gpu;
+-  try {
+-    const path=light?'./marcel-light.glb':'./marcel.glb';
++  }catch(_){/* Use the original exact-model software fallback where available. */}
++  try{
++    const path=options.light||!gpu?'./marcel-light.glb':'./marcel.glb';
+     gltf=await new GLTFLoader().loadAsync(new URL(path+'?v=11',import.meta.url).href);
+-  } catch(error){ gpu?.dispose(); throw error; }
+-
+-  const model=gltf.scene, scene=new Scene();
+-  const available=new Map(gltf.animations.map(clip=>[clip.name,clip]));
+-  if(clips.some(name=>!available.has(name))){
+-    releaseModel(model);gpu?.dispose();
+-    throw new Error('Marcel’s approved animation set is incomplete.');
+-  }
+-  scene.add(model);
++  }catch(error){gpu?.dispose();throw error;}
++  const model=gltf.scene,scene=new Scene();
++  const available=new Map(gltf.animations.map(c=>[c.name,c]));
++  if(clips.some(name=>!available.has(name))){releaseModel(model);gpu?.dispose();throw Error('Incomplete original animation set');}
++  scene.add(model);model.updateMatrixWorld(true);
+   if(gpu){
+     gpu.outputColorSpace=SRGBColorSpace;gpu.toneMapping=AgXToneMapping;gpu.toneMappingExposure=1.16;
+-    gpu.setClearColor(0,0);
+-    scene.add(new HemisphereLight(0xeee8f8,0x74544a,2.15));
++    gpu.setClearColor(0,0);scene.add(new HemisphereLight(0xeee8f8,0x74544a,2.15));
+     for(const [c,i,x,y,z] of [[0xffdfb3,3.1,-3,5,5],[0xbccbf8,1.52,4,3,4],[0xffc585,3,2,5,-4]]){
+       const lamp=new DirectionalLight(c,i);lamp.position.set(x,y,z);scene.add(lamp);
+     }
+-  } else {
+-    try {
+-      const {PuppetCanvasRenderer}=await import('./canvas-renderer.js');
++  }else{
++    try{
++      const {PuppetCanvasRenderer}=await import('./canvas-renderer.js?v=12');
+       cpu=new PuppetCanvasRenderer(canvas,model);
+-    }catch(error){
+-      releaseModel(model);error.name='MarcelWebGLUnavailable';throw error;
+-    }
++    }catch(e){releaseModel(model);e.name='MarcelWebGLUnavailable';throw e;}
+   }
+-  model.updateMatrixWorld(true);
+-  const bounds=new Box3().setFromObject(model), target=bounds.getCenter(new Vector3()), height=bounds.max.y-bounds.min.y;
+-  const camera=new OrthographicCamera(-1,1,1,-1,.1,30), settings={...initial};
+-  const ray=new Raycaster(), ndc=new Vector2(), point=new Vector3(), front=new Vector3();
+-  const q=new Quaternion(), q2=new Quaternion(), eul=new Euler(0,0,0,'YXZ');
+-  const rest=new Map(), pickables=[], lids={};
+-  const restore=()=>{for(const r of rest.values()){
+-    r.bone.position.copy(r.position);r.bone.quaternion.copy(r.rotation);r.bone.scale.copy(r.scale);
+-  }};
++  graphics?.renderer('Marcel',gpu?'WebGL 2':'software',context);
++  const bounds=new Box3().setFromObject(model),target=bounds.getCenter(new Vector3()),height=bounds.max.y-bounds.min.y;
++  const camera=new OrthographicCamera(-1,1,1,-1,.1,30),settings={...initial};
++  const rest=new Map(),lids={};
+   model.traverse(o=>{
+-    const name=jointKey(o);
++    const name=key(o);
+     if(o.isBone){
+       const orientation=o.getWorldQuaternion(new Quaternion());
+       rest.set(name,{bone:o,orientation,inverse:orientation.clone().invert(),
+         rotation:o.quaternion.clone(),position:o.position.clone(),scale:o.scale.clone()});
+     }
+-    if(o.isSkinnedMesh){o.frustumCulled=false;pickables.push(o);}
+-    if(o.isMesh && o.userData.independentEye){
+-      o.visible=false;o.frustumCulled=false;lids[o.userData.independentEye]=o;
+-    }
++    if(o.isSkinnedMesh)o.frustumCulled=false;
++    if(o.isMesh&&o.userData.independentEye){o.visible=false;o.frustumCulled=false;lids[o.userData.independentEye]=o;}
+   });
+-  if(!lids.L?.morphTargetInfluences || !lids.R?.morphTargetInfluences){
+-    releaseModel(model);gpu?.dispose();cpu?.dispose();throw new Error('Independent eyelid morphs are missing.');
++  if(!lids.L?.morphTargetInfluences||!lids.R?.morphTargetInfluences){
++    releaseModel(model);gpu?.dispose();cpu?.dispose();throw Error('Independent eyelid morphs missing');
+   }
+-
+   const mixer=new AnimationMixer(model);
+-  let visible=false, allowed=true, autonomous=true, disposed=false, job=0, prev=0, dirty=true;
+-  let playing=null, finished=false, transition=null, slow=0, scale=1, vw=0,vh=0;
+-  let idleTimer=0, wink={L:null,R:null}, desired=[0,0], gaze=[0,0], manualVisual=false, phase=0;
+-  const now=()=>performance.now();
+-  const capture=()=>new Map([...rest].map(([name,{bone}])=>[name,[bone.position.clone(),bone.quaternion.clone(),bone.scale.clone()]]));
++  let visible=false,allowed=true,autonomous=true,disposed=false,job=0,prev=0,dirty=true,worldDirty=true;
++  let w=0,h=0,densityDirty=true,playing=null,returning=null,finished=false;
++  let idleTimer=0,touchTimer=0,phase=0,engaged=false;
++  const wink={L:null,R:null},eye=[0,0],head=[0,0],desired=[0,0];
++  const faceAnchor=new Vector3(),onScreen=new Vector3(),toward=new Vector3(),axis=new Vector3(0,0,1);
++  const facingFrame=new Quaternion(),cameraFrame=new Vector3();
++  const rig=createPoseRig(rest,camera,updateWorld);
++  function updateWorld(){if(worldDirty){model.updateMatrixWorld(true);worldDirty=false;}}
++  const capture=()=>[...rest.values()].map(({bone})=>[bone,bone.position.clone(),bone.quaternion.clone(),bone.scale.clone()]);
++  function restore(){
++    for(const r of rest.values()){r.bone.position.copy(r.position);r.bone.quaternion.copy(r.rotation);r.bone.scale.copy(r.scale);}
++    rig.applyAll();worldDirty=true;
++  }
++  function mix(from,amount){
++    if(amount<=0)return;
++    for(const [b,p,q,s] of from){b.position.lerp(p,amount);b.quaternion.slerp(q,amount);b.scale.lerp(s,amount);}
++    worldDirty=true;
++  }
+   mixer.addEventListener('finished',e=>{if(e.action===playing?.action)finished=true;});
++
++  const neutralAim=()=>desired[0]===0&&desired[1]===0;
++  const headManual=()=>{const a=rig.get('Head');return a?.some(v=>v!==0);};
++  const gap=(a,b)=>Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]);
++  const headTarget=[0,0],eyeTarget=[0,0];
++  function aimNeedsWork(){
++    if(playing||returning)return false;
++    const auto=autonomous&&!engaged;
++    headTarget[0]=auto&&!headManual()?clamp(desired[0]*.63,-16.3,16.3):0;
++    headTarget[1]=auto&&!headManual()?clamp(desired[1]*.59,-8,8):0;
++    eyeTarget[0]=auto?clamp(desired[0]-head[0]*.80,-16.5,16.5):0;
++    eyeTarget[1]=auto?clamp(desired[1]-head[1]*.8,-10.1,10.1):0;
++    return gap(head,headTarget)>.035||gap(eye,eyeTarget)>.04;
++  }
+   function schedule(){
+     if(disposed||!visible||job)return;
+-    const eyes=wink.L||wink.R||Math.abs(gaze[0]-desired[0])+Math.abs(gaze[1]-desired[1])>.022;
+-    if(dirty||(allowed&&(playing||transition))||eyes) job=scheduleFrame(draw);
++    if(dirty||wink.L||wink.R||(allowed&&(playing||returning))||aimNeedsWork())job=scheduleFrame(draw);
+   }
+   function repaint(){dirty=true;schedule();}
+-  function clearIdle(){clearTimeout(idleTimer);idleTimer=0;}
++  function clearIdle(){clearTimeout(idleTimer);clearTimeout(touchTimer);idleTimer=touchTimer=0;}
+   function idle(){
+-    clearIdle();
++    clearTimeout(idleTimer);idleTimer=0;
+     if(!visible||!allowed||!autonomous||disposed)return;
+     idleTimer=setTimeout(()=>{
+-      if(!visible||!autonomous||!allowed)return;
+-      if(!wink.L&&!wink.R){
++      if(visible&&allowed&&autonomous&&!engaged&&!wink.L&&!wink.R){
+         blink('both',true);
+-        if(matchMedia('(pointer: coarse)').matches&&!playing){
+-          phase+=1; setGaze(Math.sin(phase*.72)*2.8,Math.cos(phase*.83)*.9);
++        if(coarse.matches&&!playing&&!returning){
++          phase+=1;setGaze(Math.sin(phase*1.91)*7,Math.cos(phase*1.41)*3);
++          clearTimeout(touchTimer);touchTimer=setTimeout(leave,640);
+         }
+       }
+       idle();
+-    },4250+Math.random()*1600);
++    },4250+Math.random()*1550);
++  }
++  function setGaze(yaw,pitch){
++    if(Math.abs(desired[0]-yaw)<.020&&Math.abs(desired[1]-pitch)<.020)return;
++    desired[0]=yaw;desired[1]=pitch;schedule();
+   }
+-  function blink(side, natural=false){
++  function clearLids(){
++    for(const side of ['L','R']){wink[side]=null;lids[side].visible=false;lids[side].morphTargetInfluences[0]=0;onBlink(side,0);}
++  }
++  function blink(side,natural=false){
+     if(disposed||!visible)return;
+-    const which=side==='both'?['L','R']:[side];
+     if(!natural){
+       for(const s of ['L','R'])if(s!==side&&wink[s]?.natural){
+-        wink[s]=null;lids[s].visible=false;lids[s].morphTargetInfluences[0]=0;
+-        onBlink(s,0);
++        wink[s]=null;lids[s].visible=false;lids[s].morphTargetInfluences[0]=0;onBlink(s,0);
+       }
+       idle();
+     }
+-    for(const s of which)if(lids[s]){
+-      wink[s]={ start:now(), natural };
+-    }
++    for(const s of side==='both'?['L','R']:[side])if(lids[s])wink[s]={start:performance.now(),natural};
+     repaint();
+   }
+-  function setGaze(x,y){
+-    if(desired[0]===x&&desired[1]===y)return;
+-    desired=[x,y];repaint();
+-  }
+-  function eyesFrame(time,dt){
+-    const blend=1-Math.exp(-Math.max(dt,.012)*13);
+-    for(let i=0;i<2;i++){
+-      gaze[i]+=(desired[i]-gaze[i])*blend;
+-      if(Math.abs(desired[i]-gaze[i])<.028)gaze[i]=desired[i];
++  function follow(now,dt){
++    if(!playing&&!returning&&aimNeedsWork()){
++      const eyeStep=1-Math.exp(-dt*22),headStep=1-Math.exp(-dt*5.8);
++      for(let i=0;i<2;i++){
++        eye[i]+=(eyeTarget[i]-eye[i])*eyeStep;head[i]+=(headTarget[i]-head[i])*headStep;
++        if(Math.abs(eye[i]-eyeTarget[i])<.04)eye[i]=eyeTarget[i];
++        if(Math.abs(head[i]-headTarget[i])<.035)head[i]=headTarget[i];
++      }
++      if(!headManual())rig.apply('Head',[head[1],head[0],0]);
++      rig.apply('Eye.L',[eye[1],eye[0],0]);rig.apply('Eye.R',[eye[1],eye[0],0]);
++      worldDirty=true;options.onGaze?.([eye[0],eye[1],head[0],head[1]]);
+     }
+-    options.onGaze?.(gaze);
+     for(const s of ['L','R']){
+-      const eye=rest.get('Eye.'+s);
+-      if(eye&&!playing&&!transition) rotate(eye,[gaze[1],gaze[0],0]);
+-      const b=wink[s];
+-      if(!b)continue;
+-      const ms=time-b.start, down=76, hold=b.natural?22:61, up=127;
+-      const strength = ms<=down?smooth(ms/down):ms<=down+hold?1:1-smooth((ms-down-hold)/up);
+-      const lid=lids[s];
+-      lid.visible=strength>.001;
+-      lid.morphTargetInfluences[0]=strength;
+-      onBlink(s,strength);
+-      if(ms>=down+hold+up)wink[s]=null;
+-    }
+-  }
+-  function mixPose(from, amount){
+-    for(const [j, v] of from){
+-      const b=rest.get(j).bone;
+-      b.position.lerp(v[0],amount);b.quaternion.slerp(v[1],amount);b.scale.lerp(v[2],amount);
++      const b=wink[s];if(!b)continue;
++      const elapsed=now-b.start,shut=74,hold=b.natural?27:94,open=128;
++      const strength=elapsed<=shut?smooth(elapsed/shut):elapsed<shut+hold?1:1-smooth((elapsed-shut-hold)/open);
++      lids[s].visible=strength>.001;lids[s].morphTargetInfluences[0]=strength;onBlink(s,strength);
++      if(elapsed>=shut+hold+open)wink[s]=null;
+     }
+   }
+-  function draw(time){
+-    job=0;
+-    if(disposed||!visible)return;
+-    const elapsed=prev?time-prev:0;
+-    if(elapsed && elapsed<(light?27:13) && !dirty){schedule();return;}
+-    const dt=Math.min(elapsed/1000,.7);
+-    prev=time;
+-    if(allowed && playing){
+-      slow=elapsed>75?slow+1:0;
+-      if(gpu&&slow>=6&&scale>.73){scale*=.81;slow=0;size(vw,vh);}
+-      // The mixer owns the pose. Restore its incoming sample before updating
+-      // so the prior frame's display crossfade cannot accumulate.
+-      mixer.update(dt);
+-      playing.age+=dt;
+-      if(playing.incoming){
+-        mixPose(playing.incoming,1-smooth(playing.age/.19));
+-        if(playing.age>=.19)playing.incoming=null;
+-      }
++  function draw(now){
++    job=0;if(disposed||!visible)return;
++    const hz=cpu?(graphics?.current.cpuHz||36):60;
++    if(gate&&!gate(now,hz,!prev)){schedule();return;}
++    const started=performance.now(),delta=prev?Math.min(.15,(now-prev)/1000):1/60;prev=now;
++    if(densityDirty){applySize();densityDirty=false;}
++    if(allowed&&playing){
++      mixer.update(delta);worldDirty=true;
++      playing.age+=delta;
++      if(playing.from){mix(playing.from,1-smooth(playing.age/.19));if(playing.age>=.19)playing.from=null;}
+       if(playing.name==='March'){
+-        for(const moment of [.36,1.03,1.67,2.33]){
+-          if(playing.before<moment&&playing.action.time>=moment)
+-            options.onFootstep?.(moment);
+-        }
++        for(const moment of [.36,1.03,1.67,2.33])
++          if(playing.before<moment&&playing.action.time>=moment)options.onFootstep?.(moment);
+       }
+       playing.before=playing.action.time;
+       options.onClock?.(playing.action.time,playing.action.getClip().duration);
+       if(finished){
+-        const {name}=playing, from=capture();
+-        stop(false);
+-        transition={from, age:0, name};
+-      }
+-    } else if(allowed && transition){
+-      transition.age+=dt;
+-      restore();mixPose(transition.from,1-smooth(transition.age/.18));
+-      if(transition.age>=.18){
+-        const name=transition.name;transition=null;restore();onFinished(name);
++        const {name}=playing,from=capture();stop();
++        if(autonomous)returning={name,from,age:0};
++        else onFinished(name);
+       }
++    }else if(allowed&&returning){
++      const t=returning;restore();t.age+=delta;mix(t.from,1-smooth(t.age/.18));
++      if(t.age>=.18){returning=null;onFinished(t.name);}
+     }
+-    eyesFrame(time,dt);
+-    dirty=false;
+-    if(gpu)gpu.render(scene,camera);
+-    else cpu.render(camera);
+-    schedule();
+-    if(!job)prev=0;
++    follow(now,delta);dirty=false;
++    if(gpu)gpu.render(scene,camera);else{updateWorld();cpu.render(camera,false);}
++    graphics?.draw('Marcel',started,performance.now()-started,canvas,gpu?gpu.info.render.calls:1,
++      gpu?gpu.info.render.triangles:cpu.triangles,gpu?'WebGL 2':'software');
++    options.onPaint?.();schedule();if(!job)prev=0;
+   }
+   function syncCamera(){
+     const {yaw,pitch,zoom}=settings, d=8.2;
+     camera.position.set(target.x+Math.sin(yaw)*Math.cos(pitch)*d,target.y+Math.sin(pitch)*d,target.z+Math.cos(yaw)*Math.cos(pitch)*d);
+     camera.lookAt(target);camera.zoom=zoom;camera.updateProjectionMatrix();camera.updateMatrixWorld(true);repaint();
+   }
+-  function size(w,h){
++  function applySize(){
+     if(!w||!h)return;
+-    if(cpu){cpu.size(w,h);return;}
+-    const budget=light?460000:940000;
+-    const ratio=Math.min(devicePixelRatio,light?1.28:1.65,Math.sqrt(budget/(w*h)))*scale;
+-    gpu.setPixelRatio(ratio);gpu.setSize(w,h,false);
++    if(cpu){cpu.size(w,h,graphics?.current.cpuEdge||550);return;}
++    const [width,height]=graphics?.buffer(w,h,'marcel')??[w,h];
++    if(canvas.width!==width||canvas.height!==height)gpu.setSize(width,height,false);
+   }
+   function resize(){
+-    const w=surface.clientWidth,h=surface.clientHeight;
+-    if(disposed||!w||!h||(w===vw&&h===vh))return;
+-    vw=w;vh=h;size(w,h);
++    const a=surface.clientWidth,b=surface.clientHeight;
++    if(disposed||!a||!b||(a===w&&b===h))return;
++    w=a;h=b;densityDirty=true;
+     const hh=height*.59,hw=hh*w/h;
+     camera.top=hh;camera.bottom=-hh;camera.left=-hw;camera.right=hw;syncCamera();
+   }
+   function zoomState(){onZoom({canZoomIn:settings.zoom<maxZoom-.001,canZoomOut:settings.zoom>minZoom+.001});}
+   function setVisible(on){
+     if(disposed||on===visible)return;
+-    visible=on;prev=0;options.onVisibility?.(visible);
++    visible=on;prev=0;options.onVisibility?.(on);
+     if(on){idle();repaint();}
+     else{
+-      clearIdle();desired=[0,0];
+-      for(const s of ['L','R']){
+-        wink[s]=null;lids[s].visible=false;lids[s].morphTargetInfluences[0]=0;onBlink(s,0);
+-      }
++      clearIdle();clearLids();desired.fill(0);engaged=false;
+       if(job)cancelFrame(job);job=0;
+     }
+   }
+-  function setPlaybackAllowed(on, idleOn){
+-    if(allowed===on&&autonomous===idleOn)return;
+-    allowed=on; autonomous=idleOn; prev=0;
+-    if(!autonomous)setGaze(0,0);
+-    idle();repaint();
++  function leave(){setGaze(0,0);}
++  function setPlaybackAllowed(on,withIdle){
++    if(allowed===on&&autonomous===withIdle)return;
++    allowed=on;autonomous=withIdle;prev=0;
++    if(!autonomous){leave();clearIdle();}
++    else idle();
++    repaint();
+   }
+-  function stop(hold){
+-    const held=hold&&capture();
+-    mixer.stopAllAction();playing=null;finished=false;transition=null;restore();
+-    if(held)mixPose(held,1);
++  function stop(){
++    mixer.stopAllAction();playing=returning=null;finished=false;
++    eye.fill(0);head.fill(0);restore();
+   }
+-  function neutral(){
+-    stop(false);desired=[0,0];gaze=[0,0];manualVisual=false;
+-    for(const s of ['L','R']){
+-      wink[s]=null;lids[s].visible=false;lids[s].morphTargetInfluences[0]=0;onBlink(s,0);
+-    }
+-    idle();repaint();
++  function reset(){
++    rig.reset();stop();desired.fill(0);engaged=false;clearLids();idle();repaint();
+   }
+   function play(name){
+     if(!available.has(name))return;
+-    const incoming=capture();
+-    stop(false);desired=[0,0];gaze=[0,0];manualVisual=false;
++    const from=autonomous?capture():null;
++    stop();desired.fill(0);
+     const action=mixer.clipAction(available.get(name));
+     action.reset().setLoop(LoopOnce,1);action.clampWhenFinished=true;action.play();
+-    playing={name,action,incoming:autonomous?incoming:null,before:0,age:0};prev=0;
+-    repaint();
+-  }
+-  function rotate(r,a){
+-    eul.set(...a.map(MathUtils.degToRad),'YXZ');
+-    q.setFromEuler(eul);
+-    q2.copy(r.inverse).multiply(q).multiply(r.orientation);
+-    r.bone.quaternion.copy(r.rotation).multiply(q2);
++    playing={name,action,from,before:0,age:0};prev=0;repaint();
+   }
+-  function poseAngles(name){
+-    const r=rest.get(name);
+-    if(!r||!Object.hasOwn(limits,name))return null;
+-    q.copy(r.rotation).invert().multiply(r.bone.quaternion);
+-    q2.copy(r.orientation).multiply(q).multiply(r.inverse);
+-    eul.setFromQuaternion(q2,'YXZ');
+-    return [eul.x,eul.y,eul.z].map(MathUtils.radToDeg);
+-  }
+-  function grab(name){
+-    if(!Object.hasOwn(limits,name))return null;
+-    if(playing||transition)stop(true);
+-    manualVisual=true;
+-    return poseAngles(name);
+-  }
+-  function dragJoint(name,start,dx,dy){
+-    const r=rest.get(name), range=limits[name];
+-    if(!r||!range||!start)return;
+-    const speed=MathUtils.clamp(400/Math.max(vh,200),.63,1.17), x=dx*speed,y=dy*speed;
+-    let delta;
+-    if(name==='Head' || name==='Torso') delta=[y*.25,x*.43,0];
+-    else if(name==='Hat') delta=[y*.31,x*.38,x*.11];
+-    else if(/^Shoulder/.test(name))delta=[y*.68,x*.14,x*.62];
+-    else if(/^Elbow/.test(name))delta=[y*.72,0,0];
+-    else if(/^Knee/.test(name))delta=[-y*.68,0,0];
+-    else if(/^Hip/.test(name))delta=[y*.58,0,x*.30];
+-    else delta=[y*.40,x*.38,0];
+-    const a=start.map((v,i)=>MathUtils.clamp(v+delta[i],Math.min(range[i][0],v),Math.max(range[i][1],v)));
+-    rotate(r,a);repaint();return a;
+-  }
+-  function pick(x,y,rect){
+-    if(!rect.width||!rect.height)return null;
+-    ndc.set((x-rect.left)/rect.width*2-1,1-(y-rect.top)/rect.height*2);
+-    model.updateMatrixWorld(true);camera.updateMatrixWorld(true);ray.setFromCamera(ndc,camera);
+-    const hit=ray.intersectObjects(pickables,false)[0];
+-    if(!hit?.face)return null;
+-    const o=hit.object, si=o.geometry.attributes.skinIndex, sw=o.geometry.attributes.skinWeight;
+-    if(!si||!sw)return null;
+-    const scores=new Map();
+-    for(const i of [hit.face.a,hit.face.b,hit.face.c]){
+-      for(const [key,w] of [[si.getX(i),sw.getX(i)],[si.getY(i),sw.getY(i)],[si.getZ(i),sw.getZ(i)],[si.getW(i),sw.getW(i)]]){
+-        if(w>0)scores.set(key,(scores.get(key)||0)+w);
+-      }
++  function setPose(name,values){
++    if(playing||returning)stop();
++    const result=rig.set(name,values);
++    if(result?.changed){
++      if(name==='Head')head.fill(0);
++      rig.apply(name);worldDirty=true;repaint();
+     }
+-    const best=[...scores].sort((a,b)=>b[1]-a[1])[0]?.[0], bone=o.skeleton.bones[best];
+-    if(!bone)return null;
+-    const n=jointKey(bone);
+-    if(n.startsWith('Brow.'))return 'Head';
+-    return n;
++    return result?.value??null;
+   }
+-  function look(x,y,rect){
+-    if(!autonomous||playing||transition||!rect.width||!rect.height)return;
+-    // Aim symmetrically relative to the projected head. On a side/back view
+-    // fade the motion before the pupils can press against the sockets.
+-    const head=rest.get('Head');
+-    if(!head)return;
+-    point.set(0,.363,.24);head.bone.localToWorld(point);point.project(camera);
+-    q.copy(head.bone.getWorldQuaternion(q));front.set(0,0,1).applyQuaternion(q);
+-    const facing=smooth((front.dot(camera.getWorldDirection(new Vector3()).negate())-.10)/.66);
+-    const nx=(x-rect.left)/rect.width*2-1, ny=1-(y-rect.top)/rect.height*2;
+-    setGaze(MathUtils.clamp((nx-point.x)*11,-8,8)*facing,MathUtils.clamp((point.y-ny)*9,-5.5,5.5)*facing);
++  function grab(name,rect,x,y,hit){
++    const a=rig.get(name);
++    if(!a)return null;
++    if(name==='Head'&&!headManual()&&(head[0]||head[1])){a[0]=head[1];a[1]=head[0];}
++    return rig.grab(name,rect,x,y,hit,a);
+   }
+-  function marker(name){
+-    const r=rest.get(name);
+-    if(!r)return null;
+-    model.updateMatrixWorld(true);
+-    r.bone.getWorldPosition(point);
+-    point.project(camera);
+-    return {x:(point.x+1)*.5,y:(1-point.y)*.5};
++  function look(x,y,rect,asTouch=false){
++    if(!autonomous||!visible||engaged||playing||returning||!rect.width||!rect.height)return;
++    updateWorld();
++    const h=rest.get('Head');
++    // Sample the pointer on the orthographic plane through the eyes. Aim
++    // in the animated face's parent frame, with automation removed so there
++    // is no feedback loop when the head itself starts to turn.
++    const orient=headManual()?rig.anatomy(h,facingFrame):rig.frame(h,facingFrame);
++    faceAnchor.set(0,.362,.24).applyQuaternion(orient).add(h.bone.getWorldPosition(toward));
++    onScreen.copy(faceAnchor).project(camera);
++    cameraFrame.copy(axis).applyQuaternion(camera.quaternion);
++    const facing=smooth((toward.copy(axis).applyQuaternion(orient).dot(cameraFrame)-.07)/.77);
++    if(facing<=.001){leave();return;}
++    toward.set((x-rect.left)/rect.width*2-1,1-(y-rect.top)/rect.height*2,onScreen.z)
++      .unproject(camera).sub(faceAnchor).applyQuaternion(orient.invert());
++    const strength=asTouch?.33:1;
++    const yaw=clamp(radToDeg(Math.atan2(toward.x*.92,1.54)),-27,27)*facing*strength;
++    const pitch=clamp(radToDeg(Math.atan2(-toward.y*.82,1.70)),-14,14)*facing*strength;
++    setGaze(yaw,pitch);
++    if(asTouch){clearTimeout(touchTimer);touchTimer=setTimeout(leave,650);}
+   }
++  function setEngaged(on){engaged=on;if(on&&!neutralAim())leave();schedule();}
+   function dispose(){
+-    disposed=true;clearIdle();
+-    if(job)cancelFrame(job);job=0;
+-    observer?.disconnect();
+-    if(!observer)window.removeEventListener('resize',resize);
+-    canvas.removeEventListener('webglcontextlost',lost);
+-    mixer.stopAllAction();mixer.uncacheRoot(model);releaseModel(model);gpu?.dispose();cpu?.dispose();
++    disposed=true;clearIdle();if(job)cancelFrame(job);job=0;
++    observer?.disconnect();if(!observer)removeEventListener('resize',resize);
++    unsub?.();canvas.removeEventListener('webglcontextlost',lost);
++    mixer.stopAllAction();mixer.uncacheRoot(model);releaseModel(model);
++    gpu?.dispose();cpu?.dispose();
+   }
++  const unsub=graphics?.onChange(()=>{densityDirty=true;if(visible)repaint();});
+   const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;
+-  observer?.observe(surface);
+-  if(!observer)window.addEventListener('resize',resize);
+-  function lost(event){ event.preventDefault();onContextLoss(); }
+-  canvas.addEventListener('webglcontextlost',lost);
+-  resize();zoomState();
+-  return {neutral,play,pick,grab,dragJoint,blink,look,marker,resize,setVisible,setPlaybackAllowed,dispose,
+-    inputMode(){return cpu?'software':'webgl';},
+-    leave(){setGaze(0,0);},
+-    hold(){if(playing||transition){stop(true);repaint();}},
+-    turn(yaw,pitch){settings.yaw+=yaw;settings.pitch=MathUtils.clamp(settings.pitch+pitch,-.12,.44);syncCamera();},
+-    zoomBy(value){settings.zoom=MathUtils.clamp(settings.zoom+value,minZoom,maxZoom);zoomState();syncCamera();},
++  observer?.observe(surface);if(!observer)addEventListener('resize',resize,{passive:true});
++  function lost(e){e.preventDefault();onContextLoss();}
++  canvas.addEventListener('webglcontextlost',lost);resize();zoomState();
++  return {reset,play,pick:rig.pick,grab,drag:(g,dx,dy)=>setPose(g.name,rig.drag(g,dx,dy)),
++    get:rig.get,setPose,snapshot:rig.snapshot,hasPose:rig.any,marker:rig.marker,resize,setVisible,setPlaybackAllowed,dispose,
++    blink,look,leave,setEngaged,inputMode:()=>cpu?'software':'webgl',
++    hold(){if(playing||returning){stop();repaint();}},
++    turn(yaw,pitch){settings.yaw+=yaw;settings.pitch=clamp(settings.pitch+pitch,-.46,.53);syncCamera();},
++    zoomBy(value){settings.zoom=clamp(settings.zoom+value,minZoom,maxZoom);zoomState();syncCamera();},
+     resetCamera(){Object.assign(settings,initial);zoomState();syncCamera();},
+   };
+ }
+ 
+-function releaseModel(model) {
+-  const materials=new Set(),geometry=new Set(),textures=new Set();
++function releaseModel(model){
++  const materials=new Set(),geometries=new Set(),textures=new Set(),skins=new Set();
+   model.traverse(o=>{
+-    if(o.geometry)geometry.add(o.geometry);
+-    if(o.skeleton)o.skeleton.dispose();
+-    for(const m of (Array.isArray(o.material)?o.material:[o.material]))if(m)materials.add(m);
++    if(o.geometry)geometries.add(o.geometry);
++    if(o.skeleton)skins.add(o.skeleton);
++    for(const m of Array.isArray(o.material)?o.material:[o.material])if(m)materials.add(m);
+   });
++  for(const s of skins)s.dispose();
+   for(const m of materials){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}
+-  for(const t of textures){t.dispose();t.image?.close?.();}
+-  for(const g of geometry)g.dispose();
++  const images=new Set();
++  for(const t of textures){t.dispose();if(t.image?.close)images.add(t.image);}
++  for(const image of images)image.close();
++  for(const g of geometries)g.dispose();
+ }
+diff --git a/cinematic.js b/cinematic.js
+index cb9184d..d2e1f26 100644
+--- a/cinematic.js
++++ b/cinematic.js
+@@ -13,21 +13,34 @@
+   Object.defineProperty(window, '__tarixCinema', { value:debug });
+   // The original alpha poster remains the fallback. A silhouette mask confines
+   // the simulated reflections to it when real material lighting is unavailable.
+-  const hero=$('#hero-art');let posterJob=0,posterRect=null,posterX=0,posterY=0,posterTX=0,posterTY=0,posterLast=0;
++  const hero=$('#hero-art'), graphics=window.tarixGraphics, posterGate=graphics?.gate();
++  let posterJob=0,posterRect=null,posterX=0,posterY=0,posterTX=0,posterTY=0,posterLast=0,heroVisible=!('IntersectionObserver'in window);
++  let lastPosterX,lastPosterY;
++  function paintPoster(){
++    const x=Math.round(posterX*54),y=Math.round(posterY*54);
++    if(x===lastPosterX&&y===lastPosterY)return;
++    lastPosterX=x;lastPosterY=y;motion.paintStudioAir(posterX,posterY);
++    hero.style.setProperty('--studio-x',`${(40+x/3).toFixed(2)}%`);
++    hero.style.setProperty('--studio-y',`${(35+y*16/54).toFixed(2)}%`);
++    hero.style.setProperty('--rim-x',`${(77-x*10/54).toFixed(2)}%`);
++    debug.posterLight=[posterX,posterY];
++  }
+   function posterLighting(now){
+     posterJob=0;
+     const fallback=window.__tarixMotion?.renderer==='fallback';hero.classList.toggle('is-poster-lighting',fallback);
+-    if(!fallback||!motion.canMove())return;
++    if(!heroVisible||!fallback||!motion.canMove())return;
++    if(posterGate&&!posterGate(now,graphics.current.detail===0?24:45)){posterJob=motion.scheduleFrame(posterLighting);return;}
+     const ease=1-Math.exp(-Math.min(42,now-posterLast||16.7)*.01);posterLast=now;
+     posterX+=(posterTX-posterX)*ease;posterY+=(posterTY-posterY)*ease;
+-    motion.paintStudioAir(posterX,posterY);
+-    hero.style.setProperty('--studio-x',`${(40+posterX*18).toFixed(2)}%`);
+-    hero.style.setProperty('--studio-y',`${(35+posterY*16).toFixed(2)}%`);
+-    hero.style.setProperty('--rim-x',`${(77-posterX*10).toFixed(2)}%`);
+-    debug.posterLight=[posterX,posterY];
++    paintPoster();
+     if(Math.hypot(posterTX-posterX,posterTY-posterY)>.002)posterJob=motion.scheduleFrame(posterLighting);
+   }
+-  function wakePoster(){if(window.__tarixMotion?.renderer==='fallback'&&motion.canMove()&&!posterJob){posterLast=performance.now();posterJob=motion.scheduleFrame(posterLighting);}}
++  function wakePoster(){if(heroVisible&&window.__tarixMotion?.renderer==='fallback'&&motion.canMove()&&!posterJob){posterLast=performance.now();posterJob=motion.scheduleFrame(posterLighting);}}
++  if('IntersectionObserver'in window)new IntersectionObserver(([entry])=>{
++    heroVisible=entry.isIntersecting;
++    if(!heroVisible&&posterJob){motion.cancelFrame(posterJob);posterJob=0;}
++    if(heroVisible){posterRect=null;wakePoster();}
++  }).observe(hero);
+   hero.classList.toggle('is-poster-lighting',window.__tarixMotion?.renderer==='fallback');
+   hero.addEventListener('pointermove',event=>{
+     if(!fine.matches||event.pointerType!=='mouse'||!motion.canMove()||hero.dataset.manualLight==='true'||window.__tarixMotion?.renderer!=='fallback')return;
+@@ -40,9 +53,7 @@
+     if(window.__tarixMotion?.renderer!=='fallback')return;
+     if(posterJob)motion.cancelFrame(posterJob);posterJob=0;
+     posterX=posterTX=detail.x;posterY=posterTY=detail.y;
+-    hero.style.setProperty('--studio-x', 40+posterX*18+'%');
+-    hero.style.setProperty('--studio-y', 35+posterY*16+'%');
+-    hero.style.setProperty('--rim-x', 77-posterX*10+'%');
++    paintPoster();
+     hero.style.setProperty('--v9-poster-power', Math.min(1, detail.level*.8).toFixed(2));
+   });
+   const animations = new Set();
+@@ -157,39 +168,51 @@
+   const seenTransitions = new Set();
+   const currentPrint=$('#exhibition-print'), printMeter=$('.exhibition-meter');
+   let visiblePrint='';
++  let viewportHeight=innerHeight,heroHeight=1,measureJob=0;
++  const colorIndex={amber:0,fire:1,indigo:2},weights=[0,0,0],photoCache=[];
+   function measure() {
++    measureJob=0;viewportHeight=innerHeight;heroHeight=Math.max(1,$('#top').offsetHeight);
+     sections = ['work','marcel','photography','about','contact'].map(id => {
+       const element = $('#'+id), r = element.getBoundingClientRect();
+       return { element, id, top:r.top+scrollY, height:r.height };
+     });
+     titleBounds = titles.map(title => ({title,top:title.getBoundingClientRect().top+scrollY}));
+     photoBounds = photoItems.map(item => {
+-      const r = item.getBoundingClientRect(); return {item,top:r.top+scrollY,center:r.top+scrollY+r.height/2,height:r.height,width:r.width};
++      const r=item.getBoundingClientRect(),photo=photos[Number(item.dataset.photoIndex)];
++      return {photo,channel:colorIndex[photo.palette],top:r.top+scrollY,center:r.top+scrollY+r.height/2,height:r.height,width:r.width};
+     });
+     queueScroll();
+   }
+   function updateScroll() {
+     scrollJob = 0; debug.scrollFrames++;
+-    const y = scrollY, center = y + innerHeight*.52;
++    const y = scrollY, vh=viewportHeight, center = y + vh*.52;
+     posterRect=null;
+-    if(!fine.matches&&hero.dataset.manualLight!=='true'&&window.__tarixMotion?.renderer==='fallback') {
+-      const progress=clamp(y/Math.max(1,$('#top').offsetHeight),0,1.4);
++    if(heroVisible&&!fine.matches&&hero.dataset.manualLight!=='true'&&window.__tarixMotion?.renderer==='fallback') {
++      const progress=clamp(y/heroHeight,0,1.4);
+       posterTX=Math.sin(progress*2.4)*.72;posterTY=Math.sin(progress*1.6)*.38;wakePoster();
+     }
+-    titleBounds.forEach(({title,top}) => title.style.setProperty('--type-fill',
+-      `${motion.canMove()? (clamp((y+innerHeight*.87-top)/(innerHeight*.52))*100).toFixed(2):100}%`));
+-    let weights = [0,0,0], total = 0, nearest = null, score = -1;
+-    photoBounds.forEach(p => {
+-      const visible = Math.max(0,Math.min(p.top+p.height,y+innerHeight)-Math.max(p.top,y));
+-      const strength = visible*p.width/(1+Math.abs(p.center-center)/innerHeight);
++    const moving=motion.canMove();
++    for(const heading of titleBounds){
++      const fill=moving?Math.round(clamp((y+vh*.87-heading.top)/(vh*.52))*1000)/10:100;
++      if(heading.last!==fill){heading.last=fill;heading.title.style.setProperty('--type-fill',fill+'%');}
++    }
++    weights[0]=weights[1]=weights[2]=0;
++    let total = 0, nearest = null, score = -1;
++    const gallerySection=sections[2];
++    if(gallerySection&&gallerySection.top<y+vh&&gallerySection.top+gallerySection.height>y)for(const p of photoBounds) {
++      const visible = Math.min(p.top+p.height,y+vh)-Math.max(p.top,y);
++      if(visible<=0)continue;
++      const strength = visible*p.width/(1+Math.abs(p.center-center)/vh);
+       if(strength>score) { score=strength; nearest=p; }
+-      if(strength>0) { weights[['amber','fire','indigo'].indexOf(photos[Number(p.item.dataset.photoIndex)].palette)]+=strength; total+=strength; }
+-    });
++      weights[p.channel]+=strength;total+=strength;
++    }
+     if(total>0) {
+-      weights = weights.map(w=>w/total); debug.paletteWeights = weights;
+-      paletteLayers.forEach((layer,i)=>{layer.style.opacity=weights[i].toFixed(4);});
+-      const photo = photos[Number(nearest.item.dataset.photoIndex)];
+-      gallery.dataset.palette=photo.palette; window.__tarixV6.atmosphere=photo.palette;
++      for(let i=0;i<3;i++){
++        const v=Math.round(weights[i]/total*1000)/1000;
++        if(v!==photoCache[i]){photoCache[i]=v;paletteLayers[i].style.opacity=String(v);debug.paletteWeights[i]=v;}
++      }
++      const photo=nearest.photo;
++      if(gallery.dataset.palette!==photo.palette){gallery.dataset.palette=photo.palette;window.__tarixV6.atmosphere=photo.palette;}
+       if(visiblePrint!==photo.number){
+         visiblePrint=photo.number;
+         $('#exhibition-frame').textContent=visiblePrint;
+@@ -197,10 +220,11 @@
+         printMeter.style.setProperty('--print-progress',Number(visiblePrint)/photos.length);
+       }
+     }
+-    sections.forEach(section => {
+-      const power = clamp(1-Math.abs(section.top+section.height*.25-center)/(innerHeight*2),.25,1);
+-      section.element.style.setProperty('--chapter-power',power.toFixed(3));
+-    });
++    for(const section of sections){
++      if(section.top>y+vh||section.top+section.height<y)continue;
++      const power=Math.round(clamp(1-Math.abs(section.top+section.height*.25-center)/(vh*2),.25,1)*1000)/1000;
++      if(section.power!==power){section.power=power;section.element.style.setProperty('--chapter-power',String(power));}
++    }
+     // One physical scroll position drives the filmstrip, viewfinder and the set's chapter lights.
+     const position = y + innerHeight * .46;
+     const index = sections.reduce((active, section, i) => position >= section.top ? i + 1 : active, 0);
+@@ -214,8 +238,12 @@
+       document.documentElement.dataset.filmChapter = id;
+       document.dispatchEvent(new CustomEvent('portfolio:chapter-position', {detail:{id,index,progress}}));
+     }
+-    $('#work').style.setProperty('--work-atmosphere',clamp((center-sections[0].top)/innerHeight,.2,1).toFixed(3));
+-    scan.style.setProperty('--scan-y',`${clamp((y-sections[0].top)*.16,-120,380).toFixed(1)}px`);
++    if(sections[0].top<y+vh&&sections[0].top+sections[0].height>y){
++      const atmosphere=clamp((center-sections[0].top)/vh,.2,1).toFixed(3);
++      const beam=clamp((y-sections[0].top)*.16,-120,380).toFixed(1)+'px';
++      if(sections[0].atmosphere!==atmosphere){sections[0].atmosphere=atmosphere;sections[0].element.style.setProperty('--work-atmosphere',atmosphere);}
++      if(sections[0].beam!==beam){sections[0].beam=beam;scan.style.setProperty('--scan-y',beam);}
++    }
+     if(y>previousScroll && motion.canMove()) {
+       const crossed = sections.filter(s=>!seenTransitions.has(s.id) && s.top>previousScroll+innerHeight*.72 && s.top<=y+innerHeight*.72 && s.top>=y-innerHeight*.2);
+       if(crossed.length) { const next=crossed.at(-1); seenTransitions.add(next.id); playTransition(next.id); }
+@@ -225,10 +253,11 @@
+     previousScroll=y;
+   }
+   function queueScroll() { if(!scrollJob&&!document.hidden)scrollJob=motion.scheduleFrame(updateScroll); }
++  function queueMeasure(){if(!measureJob&&!document.hidden)measureJob=motion.scheduleFrame(measure);}
+   window.addEventListener('scroll',queueScroll,{passive:true});
+-  window.addEventListener('resize',measure,{passive:true});
+-  document.addEventListener('portfolio:layout',measure);
+-  if('ResizeObserver' in window) { const ro=new ResizeObserver(measure);ro.observe(gallery);const stage=$('#marcel');if(stage)ro.observe(stage); }
++  window.addEventListener('resize',queueMeasure,{passive:true});
++  document.addEventListener('portfolio:layout',queueMeasure);
++  if('ResizeObserver' in window) { const ro=new ResizeObserver(queueMeasure);ro.observe(gallery);const stage=$('#marcel');if(stage)ro.observe(stage); }
+ 
+   // Four actual film/shutter/exposure transitions, played at most once per chapter visit.
+   const transition=document.createElement('div'); transition.className='cinematic-transition';
+diff --git a/docs/V12_DEVELOPMENT.md b/docs/V12_DEVELOPMENT.md
+new file mode 100644
+index 0000000..8dc5ecf
+--- /dev/null
++++ b/docs/V12_DEVELOPMENT.md
+@@ -0,0 +1,42 @@
++# Portfolio V12 — performance and precision
++
++V12 starts at the packaged V11 source commit `460098ad27cce4f67ba1fa02eaa0d0e9fd52465b`. The V11 ZIP was verified against SHA-256 `6d560791d1eeff6a0ef132a12c2c1aa3cbe03f8ad04a52de92d224425c0f0dd6` and its complete file manifest. The eight original MP4s, the 9:16 showreel, photography, authentic scrub sheets, Geralt art and cues, and both Marcel GLBs are unchanged.
++
++## Confirmed performance bottlenecks
++
++The old hit test walked skinned triangles when the visitor grabbed a part. On the browser used here, it cost up to several milliseconds for a single query and could disagree with the apparent part near a joint. The V12 picker tests small volumes attached to the real bones, ranks them by visible depth, and uses a small tolerance at edges. The same anatomical pose store drives both the direct and slider controls.
++
++Marcel's software renderer performed expensive color conversions per vertex and repeatedly built equivalent rigid skinning matrices. V12 uses equivalent lookup tables and shares transforms among compatible primitives. Hero shader light directions are normalized once per change rather than once per fragment. Scroll updates reuse geometry, skip inactive section work, and avoid repeating identical CSS writes. Input callbacks run before the render batch; the original cursor immediately uses the latest position. A cached viewport range stops offscreen Marcel updates even when the browser defers an intersection callback.
++
++The underlying cause of the slowdown on the user's specific Windows PCs cannot be pinned down from one cloud Chrome environment. GPU selection or fallback, scaling and available rendering headroom are plausible differences. The report distinguishes detected software rendering from a hardware path; it does not guess what GPU a PC uses.
++
++## Measured V11 vs. V12
++
++Actual Chrome timing, same V11 GLB, camera sequence and 550 × 416 drawing buffer, alternating the two renderers. Timings are isolated CPU operation costs, in milliseconds, not display FPS.
++
++| Operation | V11 median | V12 median | V11 p95 | V12 p95 |
++| --- | ---: | ---: | ---: | ---: |
++| Marcel software raster callback (66 samples per version) | 5.0 | 3.1 | 6.2 | 3.8 |
++| Rig hit testing (320 samples per version) | 0.8 | Below timer precision at median | 5.4 | 0.1 |
++
++The matched reference frame had zero silhouette pixel differences and a mean absolute RGB difference of 0.51 on an 8-bit channel. The old hit test found 100 of the 320 sample points; the slightly more forgiving new one found 118. Every supported part was reachable in at least one appropriate view, and the farther arm and leg remained occluded in the side-view test.
++
++The full-page browser trace had long gaps near exactly one second, even in a foreground fixture. It is included for transparency, but does not represent a usable FPS, p95 page duration, or display refresh comparison. Native GPU performance, physical Windows monitor scaling and refresh, physical iPhone Safari, end-to-end input latency, and acoustic latency were not measured. The actual studio GLSL code was compiled and linked separately with Mesa software GL. The adaptive controller's budgets and cadence were exercised with deterministic inputs spanning 60–240 Hz, DPR 1–3, and dimensions up to 3840 × 2160. Those are simulated cases, not tests on those monitors.
++
++## Graphics
++
++Choose **Controls → Graphics quality**. Auto starts at Balanced and observes active frame delivery and drawing costs. Sustained pressure can lower the tier; sustained headroom and a longer cooldown allow it to rise. Manual High, Balanced or Performance persists on the current browser. Tier changes cap canvas buffers and secondary lighting effort. They leave the page, photos, fonts, videos, and contact colors at their original resolution. It does not run a second sampling loop or identify quality from a hardware model.
++
++On two PCs, use the same URL with `?debug=performance`, expand **Performance report**, and try the same 3D or scroll interaction for a few seconds. **Copy diagnostic report** records the browser-exposed renderer, DPR, canvas sizes, frame estimates and long tasks where available. The optional panel does not transmit anything. Leave it closed for ordinary visits. In a local excerpt served below a subpath, append the query before any chapter `#fragment`.
++
++## Marcel
++
++Start in **Play** for the six original clips. Drag the stage or use the arrows to orbit. **Free Pose** grabs a visible body part; a short eye tap winks, while a longer drag poses the head. The head follows the eyes with a smaller, slower turn when not manually posed. **Precise Pose** offers grouped keyboard/touch sliders and joint resets. Tabs share one pose. Clips temporarily animate the same model and restore the authored pose when done. **Reset all** restores the default camera and neutral character. The wooden joints keep angular limits; the browser does not run a full collision simulation.
++
++Live Chrome checks included the front, three-quarter, side, and rear drag paths, both single-eye winks and a natural blink, shared pose controls, manual head priority, all six clip selections and clip return. Marcel's draw count stayed constant offscreen and the paused clip resumed on return. The phone-width checks exercised the sliders at 320/390/430 px. Wide CSS viewport checks also covered 768, 1920, 2560 and 3840 px after layout settled. Other regression checks exercised genuine A Quiet Trail frames, repeated video open/close, the original portrait showreel, original camera controls and materials on the browser's fallback, the screening queue, and Geralt's heart-eyes and release loop.
++
++## Release and recovery
++
++The site is static. Use the **extraction root that contains `index.html`** and `assets/` as the Netlify publish folder. The deploy ZIP omits the repository's intentionally disabled Netlify build configuration. The package keeps the original local media at its existing paths; do not deploy the repository source-only checkpoint in its place.
++
++To review offline on your computer, copy the supplied `Review_Portfolio.cjs` next to the extracted `index.html`. Run `node Review_Portfolio.cjs .` in the folder and open `http://127.0.0.1:4177/`. The launcher supports video byte ranges. The package verifier checks CRCs, extracts to another directory, and compares all deployed files with the final manifest.
+diff --git a/graphics-diagnostics.js b/graphics-diagnostics.js
+new file mode 100644
+index 0000000..1972085
+--- /dev/null
++++ b/graphics-diagnostics.js
+@@ -0,0 +1,50 @@
++// Loaded only by ?debug=performance. All sampling and copying stays on this device.
++export function showGraphicsReport(graphics){
++  const panel=document.createElement('details');panel.className='graphics-diagnostics';
++  panel.innerHTML='<summary>Performance report</summary><div><p>Local measurements. Leave this open for a few seconds while interacting with the scene you want to compare.</p><pre data-perf-text></pre><button type="button" data-perf-copy>Copy diagnostic report</button><small role="status"></small></div>';
++  document.body.append(panel);
++  const out=panel.querySelector('pre'), status=panel.querySelector('small');
++  let timer=0, long=null, runtime='';
++  const supported=typeof PerformanceObserver!=='undefined'&&PerformanceObserver.supportedEntryTypes.includes('longtask');
++  let largeTasks=0, worst=0;
++  function set(text){if(out.textContent!==text)out.textContent=text;}
++  function paint(){
++    const r=graphics.report();
++    const scenes=Object.entries(r.scenes).map(([name,d])=>
++      name+': '+d.api+(d.gpu?' / '+d.gpu:'')+(d.software?' (software)':'')+
++      '\n   '+(d.active?'active':'idle')+(d.width?' · '+d.width+' × '+d.height+' buffer · '+d.calls+' draw calls · '+d.triangles+' triangles · '+d.cpuMs+' ms CPU submit/render':''));
++    const e=r.estimate;
++    runtime=[
++      'Portfolio V12  ·  '+r.mode+' → '+r.quality,
++      'Viewport '+r.viewport.join(' × ')+' CSS px · DPR '+r.devicePixelRatio+' · visual scale '+r.visualScale,
++      e?'Estimated '+e.fps+' fps · p95 '+e.p95+' ms · refresh sample '+e.rafMs+' ms':'No recently active 3D frame sample',
++      ...scenes, 'Active: '+Object.keys(r.props).filter(k=>r.props[k]).join(', '),
++      supported?'Main-thread long tasks while panel open: '+largeTasks+'; longest '+worst.toFixed(1)+' ms':'Long-task API unavailable',
++      'Browser: '+navigator.userAgent,
++      'GPU timing is not measured. Information stays local.'
++    ].join('\n');
++    set(runtime);
++  }
++  function sync(){
++    clearInterval(timer);timer=0;long?.disconnect();long=null;
++    if(!panel.open||document.hidden)return;
++    if(supported){
++      long=new PerformanceObserver(l=>{for(const e of l.getEntries()){largeTasks++;worst=Math.max(worst,e.duration);}});
++      long.observe({type:'longtask'});
++    }
++    paint();timer=setInterval(paint,850);
++  }
++  panel.addEventListener('toggle',sync);
++  document.addEventListener('visibilitychange',sync);
++  window.addEventListener('pagehide',()=>{clearInterval(timer);long?.disconnect();});
++  window.addEventListener('pageshow',sync);
++  panel.querySelector('button').addEventListener('click',async()=>{
++    paint();
++    try{await navigator.clipboard.writeText(runtime);status.textContent='Copied.';}
++    catch(_){
++      const s=getSelection(),range=document.createRange();
++      range.selectNodeContents(out);s.removeAllRanges();s.addRange(range);
++      status.textContent='The report is selected. Press Copy.';
++    }
++  });
++}
+diff --git a/graphics-quality.js b/graphics-quality.js
+new file mode 100644
+index 0000000..9cc2ff7
+--- /dev/null
++++ b/graphics-quality.js
+@@ -0,0 +1,122 @@
++/* Site-local rendering budgets. No device blacklist, telemetry or sampling loop. */
++(() => {
++  'use strict';
++  const tiers = Object.freeze([
++    Object.freeze({name:'performance',heroPixels:760000,heroDpr:1.35,heroHz:40,marcelPixels:390000,marcelDpr:1.18,cpuEdge:434,cpuHz:29,detail:0}),
++    Object.freeze({name:'balanced',heroPixels:1360000,heroDpr:1.8,heroHz:60,marcelPixels:680000,marcelDpr:1.5,cpuEdge:550,cpuHz:40,detail:1}),
++    Object.freeze({name:'high',heroPixels:2200000,heroDpr:2.5,heroHz:60,marcelPixels:940000,marcelDpr:1.65,cpuEdge:664,cpuHz:50,detail:2}),
++  ]);
++  const isChoice = n => n==='auto'||tiers.some(item=>item.name===n);
++  const root=document.documentElement, scenes=new Map(), listeners=new Set();
++  const query=new URLSearchParams(location.search);
++  const diagnostic=query.get('debug')==='performance';
++  let mode='auto', level=1, changeAt=performance.now(), last=0, slow=0, steady=0, refresh=16.67;
++  let count=0, work=0, workCount=0, lastDraw=-Infinity, estimated=null;
++  const gaps=new Float32Array(60);
++  try{const n=localStorage.getItem('tarix-graphics-v12');if(isChoice(n))mode=n;}catch(_){}
++  if(mode!=='auto')level=tiers.findIndex(t=>t.name===mode);
++  const bounded=(n,a,b)=>Math.max(a,Math.min(b,n));
++  const statusText = document.querySelector('#graphics-quality-status');
++  const selector=document.querySelector('#graphics-quality');
++  function sync(){
++    root.dataset.graphics=tiers[level].name;
++    if(selector&&selector.value!==mode)selector.value=mode;
++    if(statusText)statusText.textContent=mode==='auto'
++      ?'Auto · '+tiers[level].name+' right now. Adapts while a 3D scene is active.'
++      :'Applies to 3D and secondary lighting. Text, photos and video keep full quality.';
++    listeners.forEach(fn=>fn(tiers[level]));
++  }
++  function resetSamples(resetCadence=false){
++    count=0;work=0;workCount=0;last=0;
++    if(resetCadence){slow=0;steady=0;lastDraw=-Infinity;}
++  }
++  function set(newMode){
++    if(!isChoice(newMode)||mode===newMode)return;
++    mode=newMode;level=mode==='auto'?1:tiers.findIndex(t=>t.name===mode);
++    changeAt=performance.now();resetSamples(true);
++    try{localStorage.setItem('tarix-graphics-v12',mode);}catch(_){}
++    sync();
++  }
++  selector?.addEventListener('change',()=>set(selector.value));
++  function pulse(now){
++    if(document.hidden||now-lastDraw>375){if(last)resetSamples(true);return;}
++    if(mode!=='auto'&&!diagnostic)return;
++    if(last&&now-last>0&&now-last<175)gaps[count++]=now-last;
++    last=now;
++    if(count<gaps.length)return;
++    gaps.sort();
++    refresh=bounded(gaps[11],4.0,16.9);
++    const mean=gaps.reduce((a,b)=>a+b,0)/gaps.length;
++    const workMean=work/Math.max(1,workCount);
++    estimated={fps:Math.round(1000/mean),p95:+gaps[56].toFixed(2),rafMs:+refresh.toFixed(2),cpuMs:+workMean.toFixed(2)};
++    const pressured=gaps[53]>Math.max(20.8,refresh*1.75) || (workCount>8&&workMean>Math.min(10.5,refresh*.72));
++    const headroom=gaps[56]<Math.max(18,refresh*1.28)&&workCount>=Math.max(8,mean*gaps.length*.020)&&workMean<Math.min(5.4,refresh*.37);
++    slow=pressured?slow+1:0;steady=headroom?steady+1:0;
++    count=0;work=0;workCount=0;
++    if(mode!=='auto')return;
++    const change=slow>=2&&level>0&&now-changeAt>4200?-1:steady>=5&&level<2&&now-changeAt>13000?1:0;
++    if(change){level+=change;changeAt=now;slow=steady=0;sync();}
++  }
++  function draw(name, now, cost, canvas, calls, triangles, renderer){
++    lastDraw=now;work+=cost;workCount++;
++    const x=scenes.get(name)||{frames:0};
++    x.frames++;x.last=now;x.cpuMs=cost;x.renderer=renderer;
++    x.width=canvas.width;x.height=canvas.height;x.calls=calls;x.triangles=triangles;
++    scenes.set(name,x);
++  }
++  const details=new Map();
++  function renderer(name, api, gl){
++    let gpu=null,software=false;
++    if(gl&&diagnostic){
++      try{
++        const ext=gl.getExtension('WEBGL_debug_renderer_info');
++        gpu=gl.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:gl.RENDERER);
++        software=/swiftshader|llvmpipe|software raster|basic render/i.test(gpu||'');
++      }catch(_){}
++    }
++    details.set(name,{api,gpu,software:api==='software'||software});
++  }
++  function report(){
++    const t=performance.now(), out={};
++    for(const [name,d] of details)out[name]={...d,frames:0,active:false};
++    for(const [name,d] of scenes)out[name]={...out[name],...d,cpuMs:+d.cpuMs.toFixed(2),active:!document.hidden&&t-d.last<375};
++    const studio=window.__tarixStudio, cinema=window.__tarixCinema, cursor=window.__tarixCursor;
++    const props={studio:!!studio?.active,dock:document.querySelector('#geralt-dock:not([hidden])')!==null,
++      cursor:!!cursor?.active,cursorPending:!!cursor?.running,cinemaAnimations:cinema?.activeAnimations||0,
++      nativePlayers:document.querySelectorAll('dialog[open] video').length};
++    return {mode,quality:tiers[level].name,devicePixelRatio:window.devicePixelRatio,viewport:[innerWidth,innerHeight],
++      visualScale:window.visualViewport?.scale??null,estimate:!document.hidden&&t-lastDraw<1200?estimated:null,scenes:out,props};
++  }
++  function buffer(width,height,system,dpr=window.devicePixelRatio||1){
++    const hero=system==='hero',q=tiers[level],pixels=hero?q.heroPixels:q.marcelPixels;
++    if(width<=0||height<=0)return [1,1];
++    const k=Math.min(dpr,hero?q.heroDpr:q.marcelDpr,Math.sqrt(pixels/(width*height)),4096/Math.max(width,height));
++    return [Math.max(1,Math.floor(width*k)),Math.max(1,Math.floor(height*k))];
++  }
++  // Time accumulator preserves cadence on 60, 120, 144, or 165 Hz displays
++  // without treating intentionally skipped renders as dropped display frames.
++  function gate(){
++    let next=0;
++    return (now,hz=60,force=false)=>{
++      const step=1000/hz;
++      if(!next||force||now-next>step*3){next=now+step;return true;}
++      if(now+.85<next)return false;
++      next+=step;
++      return true;
++    };
++  }
++  let density;
++  function monitorDensity(){
++    density?.removeEventListener('change',densityChange);
++    density=matchMedia('(resolution: '+(devicePixelRatio||1)+'dppx)');
++    density.addEventListener('change',densityChange,{once:true});
++  }
++  function densityChange(){monitorDensity();listeners.forEach(fn=>fn(tiers[level]));}
++  document.addEventListener('visibilitychange',()=>resetSamples(true));
++  monitorDensity();sync();
++  Object.defineProperty(window,'tarixGraphics',{value:Object.freeze({
++    get current(){return tiers[level];}, onChange:fn=>{listeners.add(fn);return ()=>listeners.delete(fn);},
++    draw,pulse,renderer,report,buffer,gate
++  })});
++  if(diagnostic)import('./graphics-diagnostics.js').then(m=>m.showGraphicsReport(window.tarixGraphics)).catch(()=>{});
++})();
+diff --git a/index.html b/index.html
+index fd84cec..535dd78 100644
+--- a/index.html
++++ b/index.html
+@@ -1,6 +1,6 @@
+ <!DOCTYPE html>
+ 
+-<html data-edition="directors-playground-10" lang="en">
++<html data-edition="performance-precision-12" lang="en">
+ <head>
+ <meta charset="utf-8"/>
+ <meta content="width=device-width, initial-scale=1, viewport-fit=cover" name="viewport"/>
+@@ -20,10 +20,11 @@
+ 
+ 
+ <link href="styles.css?v=8-cursor" rel="stylesheet"/>
+-<script defer="" src="app.js?v=11"></script>
++<script defer src="graphics-quality.js?v=12"></script>
++<script defer="" src="app.js?v=12"></script>
+ <script defer="" src="cinematic-audio.js?v=11"></script>
+ <script defer="" src="v6.js?v=11"></script>
+-<script defer="" src="cinematic.js?v=11"></script>
++<script defer="" src="cinematic.js?v=12"></script>
+ <meta content="light" name="color-scheme"/><link as="font" crossorigin="" href="assets/barlow-condensed-bold.ttf" rel="preload" type="font/ttf"/><link as="font" crossorigin="" href="assets/dm-sans.ttf" rel="preload" type="font/ttf"/><link href="v4.css?v=8-contact" rel="stylesheet"/><link href="v5.css?v=8-contact" rel="stylesheet"/><link href="v6.css?v=7-final" rel="stylesheet"/><link href="cinematic.css?v=6.1" rel="stylesheet"/><link href="native-video.css?v=7-stage1" rel="stylesheet"/><link href="video-previews.css?v=7-stage2" rel="stylesheet"/><script defer="" src="video-previews.js?v=8-evolution-1"></script><link href="geralt.css?v=11" rel="stylesheet"/><script defer="" src="geralt.js?v=11"></script><link href="v8-evolution.css?v=8-bloom" rel="stylesheet"/>
+ <link href="v8-final.css?v=1" rel="stylesheet"/>
+ <link href="playground.css?v=9" rel="stylesheet"/>
+@@ -31,11 +32,12 @@
+ <script defer src="playground-media.js?v=11"></script>
+ <script defer src="playground-studio.js?v=11"></script>
+ <script defer src="playground-tools.js?v=10"></script>
+-<meta name="portfolio-baseline" content="3c5f6b128d165d33bcf5cb0ca9b80415dbf039fc">
++<meta name="portfolio-baseline" content="460098ad27cce4f67ba1fa02eaa0d0e9fd52465b">
+ <link href="v10.css?v=11" rel="stylesheet">
+ <link href="v11.css?v=1" rel="stylesheet">
++<link href="v12.css?v=1" rel="stylesheet">
+ <script type="importmap">{"imports":{"three":"./assets/marcel/vendor/three.module.js"}}</script>
+-<script type="module" src="marcel-stage.js?v=11"></script>
++<script type="module" src="marcel-stage.js?v=12"></script>
+ </head>
+ <body><div aria-hidden="true" class="reading-progress"><span id="reading-progress"></span></div>
+ <a class="skip-link" href="#main">Skip to content</a>
+@@ -287,6 +289,8 @@
+         <div class="marcel-orbit-actions" data-marcel-orbit hidden aria-label="Camera controls" role="group">
+           <button type="button" data-orbit="left" aria-label="Rotate left" title="Rotate left"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 11a9 9 0 1 1 1.4 5M3 11V5m0 6h6"/></svg></button>
+           <button type="button" data-orbit="right" aria-label="Rotate right" title="Rotate right"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 11a9 9 0 1 0-1.4 5m1.4-5V5m0 6h-6"/></svg></button>
++          <button type="button" data-orbit="up" aria-label="Raise the view" title="Raise the view">↑</button>
++          <button type="button" data-orbit="down" aria-label="Lower the view" title="Lower the view">↓</button>
+           <button type="button" data-orbit="out" aria-label="Zoom out" title="Zoom out">−</button>
+           <button type="button" data-orbit="in" aria-label="Zoom in" title="Zoom in">+</button>
+         </div>
+@@ -303,14 +307,17 @@
+         </div>
+         <div class="marcel-controls" data-marcel-controls hidden>
+           <div class="marcel-control-bar">
+-            <div class="marcel-modes" data-marcel-modes role="group" aria-label="Stage mode">
+-              <button type="button" data-sound class="marcel-chip" data-mode="rotate" aria-pressed="true">Rotate</button>
+-              <button type="button" data-sound class="marcel-chip" data-mode="pose" aria-controls="marcel-pose-controls" aria-pressed="false">Pose</button>
+-              <button type="button" data-sound class="marcel-chip" data-mode="animate" aria-controls="marcel-clips" aria-pressed="false">Animate</button>
++            <div class="marcel-modes" data-marcel-modes role="tablist" aria-label="Marcel’s stage">
++              <button type="button" data-sound class="marcel-chip" id="marcel-play-tab" data-mode="animate" role="tab" aria-controls="marcel-clips" aria-selected="true">Play</button>
++              <button type="button" data-sound class="marcel-chip" id="marcel-free-tab" data-mode="pose" role="tab" aria-controls="marcel-pose-controls" aria-selected="false" tabindex="-1">Free Pose</button>
++              <button type="button" data-sound class="marcel-chip" id="marcel-precise-tab" data-mode="precise" role="tab" aria-controls="marcel-precise" aria-selected="false" tabindex="-1">Precise Pose</button>
++            </div>
++            <div class="marcel-stage-actions">
++              <button type="button" class="marcel-chip" data-marcel-orbit-mode aria-pressed="false" hidden>Orbit drag</button>
++              <button type="button" class="marcel-reset" data-marcel-reset data-sound>Reset all</button>
+             </div>
+-            <button type="button" class="marcel-reset" data-marcel-reset data-sound>Reset</button>
+           </div>
+-          <div class="marcel-clips" id="marcel-clips" data-marcel-clips hidden role="group" aria-label="Animations">
++          <div class="marcel-clips" id="marcel-clips" data-marcel-clips hidden role="tabpanel" aria-labelledby="marcel-play-tab">
+             <button type="button" class="marcel-chip" data-sound data-clip="Idle" aria-pressed="false">Idle</button>
+             <button type="button" class="marcel-chip" data-sound data-clip="Wave" aria-pressed="false">Wave</button>
+             <button type="button" class="marcel-chip" data-sound data-clip="Bow" aria-pressed="false">Bow</button>
+@@ -318,7 +325,7 @@
+             <button type="button" class="marcel-chip" data-sound data-clip="Look Around" aria-pressed="false">Look around</button>
+             <button type="button" class="marcel-chip" data-sound data-clip="Hat Tip" aria-pressed="false">Hat tip</button>
+           </div>
+-          <div class="marcel-poses" id="marcel-pose-controls" data-marcel-poses hidden>
++          <div class="marcel-poses" id="marcel-pose-controls" data-marcel-poses hidden role="tabpanel" aria-labelledby="marcel-free-tab">
+             <span class="marcel-picked" data-marcel-picked aria-hidden="true"></span>
+             <details class="marcel-keypose">
+               <summary>Keyboard posing</summary>
+@@ -327,6 +334,10 @@
+               <p>Use the arrow keys to pose the selected part. Press 1 or 2 to wink.</p>
+             </details>
+           </div>
++          <div class="marcel-precise" id="marcel-precise" data-marcel-precise hidden role="tabpanel" aria-labelledby="marcel-precise-tab">
++            <div class="marcel-precise-note"><span>POSE DESK</span><p>Adjust one part at a time. Your Free Pose carries over.</p></div>
++            <div class="marcel-pose-groups" data-pose-groups></div>
++          </div>
+         </div>
+       </div>
+     </div>
+@@ -497,6 +508,16 @@
+ <div><dt><kbd>?</kbd></dt><dd>Open this guide</dd></div>
+ </dl>
+ <div class="v9-settings"><button class="v9-utility" type="button" id="v9-help-sound" aria-pressed="false">Interaction sounds off</button><label for="v9-sound-level">Effects volume <output id="v9-sound-readout">65%</output></label><input id="v9-sound-level" type="range" min="0" max="100" value="65"/><small>Video audio is controlled inside each player.</small></div>
++<div class="graphics-settings">
++  <label for="graphics-quality">Graphics quality</label>
++  <select id="graphics-quality" aria-describedby="graphics-quality-status">
++    <option value="auto">Auto — Recommended</option>
++    <option value="high">High</option>
++    <option value="balanced">Balanced</option>
++    <option value="performance">Performance</option>
++  </select>
++  <small id="graphics-quality-status">Applies to 3D and secondary lighting.</small>
++</div>
+ <details id="v9-set-log" class="v9-set-log"><summary>Set discoveries <span id="v9-discovery-count">00 / 03</span></summary><ul id="v9-list-discoveries"></ul><button type="button" id="v9-reset-discoveries" class="v9-utility">Reset discoveries</button></details>
+ </div></dialog>
+ <script id="photo-data" type="application/json">[{"index": 0, "number": "01", "title": "Into the heat", "category": "Culinary", "alt": "Preparation beside a dramatic flame-lit oven.", "palette": "amber", "width": 1367, "height": 2048, "original": "assets/photography/originals/image(20261012-134043).png", "source_name": "image(20261012-134043).png", "reference_name": "DSC01865.png", "source_sha256": "cd9145ca2429c0a0b7116c9e75ff7834d49ed100990ae010da8a65468272ee77", "variants": [{"width": 480, "height": 719, "src": "assets/photography/frame-01-480.webp", "bytes": 34096}, {"width": 960, "height": 1438, "src": "assets/photography/frame-01-960.webp", "bytes": 87402}, {"width": 1367, "height": 2048, "src": "assets/photography/frame-01-1367.webp", "bytes": 143396}]}, {"index": 1, "number": "02", "title": "A matter of focus", "category": "Culinary", "alt": "Close-up of food being prepared, with a shallow depth of field.", "palette": "amber", "width": 1367, "height": 2048, "original": "assets/photography/originals/image(20261012-134053).png", "source_name": "image(20261012-134053).png", "reference_name": "DSC01901.png", "source_sha256": "4b20c66a8359225c6d80287b8768488af74cf555d02243ad345d1e9833bc4d89", "variants": [{"width": 480, "height": 719, "src": "assets/photography/frame-02-480.webp", "bytes": 29814}, {"width": 960, "height": 1438, "src": "assets/photography/frame-02-960.webp", "bytes": 73748}, {"width": 1367, "height": 2048, "src": "assets/photography/frame-02-1367.webp", "bytes": 123746}]}, {"index": 2, "number": "03", "title": "Oven light", "category": "Culinary", "alt": "Freshly baked food beside the warm glow of an oven.", "palette": "amber", "width": 1367, "height": 2048, "original": "assets/photography/originals/image(20261012-134101).png", "source_name": "image(20261012-134101).png", "reference_name": "DSC01878.png", "source_sha256": "d7a13f79aa503f37864a97d4f970cf6a92590cddb397b0fec2f2b31cf1d768f0", "variants": [{"width": 480, "height": 719, "src": "assets/photography/frame-03-480.webp", "bytes": 39512}, {"width": 960, "height": 1438, "src": "assets/photography/frame-03-960.webp", "bytes": 98408}, {"width": 1367, "height": 2048, "src": "assets/photography/frame-03-1367.webp", "bytes": 155908}]}, {"index": 3, "number": "04", "title": "After the fire", "category": "Performance", "alt": "A fire performer surrounded by dramatic red and orange light.", "palette": "fire", "width": 1367, "height": 2048, "original": "assets/photography/originals/image(20261012-134113).png", "source_name": "image(20261012-134113).png", "reference_name": "DSC02342.JPG", "source_sha256": "5110b80b3c069d502892bf8c070449c4f924a2ec84f779e1ee66966ffda6862f", "variants": [{"width": 480, "height": 719, "src": "assets/photography/frame-04-480.webp", "bytes": 32170}, {"width": 960, "height": 1438, "src": "assets/photography/frame-04-960.webp", "bytes": 83080}, {"width": 1367, "height": 2048, "src": "assets/photography/frame-04-1367.webp", "bytes": 132700}]}, {"index": 4, "number": "05", "title": "The night has a rhythm", "category": "Nightlife", "alt": "A DJ wearing headphones in atmospheric nightlife lighting.", "palette": "indigo", "width": 1367, "height": 2048, "original": "assets/photography/originals/image(20261012-134125).png", "source_name": "image(20261012-134125).png", "reference_name": "DSC02320.JPG", "source_sha256": "0a4659b83d4b1fe7e3b98c20ff8c2b8dd9932007a00b3da2b6de8f5ab091f51c", "variants": [{"width": 480, "height": 719, "src": "assets/photography/frame-05-480.webp", "bytes": 42510}, {"width": 960, "height": 1438, "src": "assets/photography/frame-05-960.webp", "bytes": 121732}, {"width": 1367, "height": 2048, "src": "assets/photography/frame-05-1367.webp", "bytes": 213248}]}, {"index": 5, "number": "06", "title": "A place in the dark", "category": "Atmosphere", "alt": "A reserved table illuminated by a warm pool of light.", "palette": "amber", "width": 1367, "height": 2048, "original": "assets/photography/originals/image(20261012-134209).png", "source_name": "image(20261012-134209).png", "reference_name": "DSC02319.JPG", "source_sha256": "c61c1a5a943a50e994c14af052f63e3eac24c8d25c5dbc9ccc336a5e39880544", "variants": [{"width": 480, "height": 719, "src": "assets/photography/frame-06-480.webp", "bytes": 18668}, {"width": 960, "height": 1438, "src": "assets/photography/frame-06-960.webp", "bytes": 50134}, {"width": 1367, "height": 2048, "src": "assets/photography/frame-06-1367.webp", "bytes": 86822}]}, {"index": 6, "number": "07", "title": "Between pours", "category": "People & craft", "alt": "A bartender preparing a beverage in a warmly lit bar.", "palette": "amber", "width": 1367, "height": 2048, "original": "assets/photography/originals/image(20261012-134217).png", "source_name": "image(20261012-134217).png", "reference_name": "DSC02535.JPG", "source_sha256": "63b6f985a133acb132d0c5a71b24e19a9bca08dc8f1d637759afae2a6d823629", "variants": [{"width": 480, "height": 719, "src": "assets/photography/frame-07-480.webp", "bytes": 49816}, {"width": 960, "height": 1438, "src": "assets/photography/frame-07-960.webp", "bytes": 118772}, {"width": 1367, "height": 2048, "src": "assets/photography/frame-07-1367.webp", "bytes": 184486}]}, {"index": 7, "number": "08", "title": "Blue hour, indoors", "category": "Interiors", "alt": "A moody lounge interior with blue and purple lighting.", "palette": "indigo", "width": 1367, "height": 2048, "original": "assets/photography/originals/image(20261012-134225).png", "source_name": "image(20261012-134225).png", "reference_name": "DSC02051.JPG", "source_sha256": "99400b0b7bd9f42f3a31c7b19fbbae10174c96485e9329e4c70cc29e403800f0", "variants": [{"width": 480, "height": 719, "src": "assets/photography/frame-08-480.webp", "bytes": 44196}, {"width": 960, "height": 1438, "src": "assets/photography/frame-08-960.webp", "bytes": 105940}, {"width": 1367, "height": 2048, "src": "assets/photography/frame-08-1367.webp", "bytes": 170106}]}, {"index": 8, "number": "09", "title": "Liquid gold", "category": "Details", "alt": "Bottles arranged on shelves illuminated by dramatic gold lighting.", "palette": "amber", "width": 1367, "height": 2048, "original": "assets/photography/originals/image(20261012-134422).png", "source_name": "image(20261012-134422).png", "reference_name": "DSC02049.JPG", "source_sha256": "3e0dfe181754de9a05bfbffdb22126683953856d2f93858186ff5a31b174948b", "variants": [{"width": 480, "height": 719, "src": "assets/photography/frame-09-480.webp", "bytes": 41490}, {"width": 960, "height": 1438, "src": "assets/photography/frame-09-960.webp", "bytes": 111712}, {"width": 1367, "height": 2048, "src": "assets/photography/frame-09-1367.webp", "bytes": 190950}]}]</script>
+diff --git a/marcel-stage.js b/marcel-stage.js
+index 1b7a978..5e2aaeb 100644
+--- a/marcel-stage.js
++++ b/marcel-stage.js
+@@ -2,48 +2,71 @@ const host=document.querySelector('[data-marcel-stage]');
+ if(host)mountStage(host);
+ 
+ function mountStage(stage){
+-  const $=s=>stage.querySelector(s), $$=s=>[...stage.querySelectorAll(s)];
++  const $=s=>stage.querySelector(s),$$=s=>[...stage.querySelectorAll(s)];
+   const surface=$('[data-marcel-view]'),canvas=$('[data-marcel-canvas]'),poster=$('[data-marcel-poster]');
+   const activate=$('[data-marcel-activate]'),open=$('[data-marcel-open]'),openLabel=open.lastChild;
+-  const orbit=$('[data-marcel-orbit]'),controls=$('[data-marcel-controls]'),stillsBox=$('[data-marcel-stills]');
+-  const modes=$$('[data-mode]'),clips=$$('[data-clip]'),clipList=$('[data-marcel-clips]');
++  const orbit=$('[data-marcel-orbit]'),controls=$('[data-marcel-controls]'),stills=$('[data-marcel-stills]');
++  const tabs=$$('[data-mode]'),clips=$$('[data-clip]'),clipList=$('[data-marcel-clips]'),precise=$('[data-marcel-precise]');
+   const poseHelp=$('[data-marcel-poses]'),joint=$('[data-marcel-joint]'),pin=$('[data-marcel-pin]');
+-  const status=$('[data-marcel-status]'),picked=$('[data-marcel-picked]');
++  const status=$('[data-marcel-status]'),picked=$('[data-marcel-picked]'),orbitMode=$('[data-marcel-orbit-mode]');
+   const zoomIn=$('[data-orbit=in]'),zoomOut=$('[data-orbit=out]');
+-  const touch=matchMedia('(max-width: 680px), (pointer: coarse)'),quiet=matchMedia('(prefers-reduced-motion: reduce)');
++  const lightClient=matchMedia('(max-width:680px), (pointer:coarse)'),quiet=matchMedia('(prefers-reduced-motion: reduce)');
+   const motion=window.tarixV6Motion, qa=new URLSearchParams(location.search).has('qa');
+   const queue=motion?.scheduleFrame||requestAnimationFrame.bind(window);
++  const inputQueue=motion?.scheduleInputFrame||queue;
+   const cancel=motion?.cancelFrame||cancelAnimationFrame.bind(window);
+-  let viewer, inView=!('IntersectionObserver'in window),mode='rotate',currentClip='',selected='',gesture=null;
+-  let pending=null,job=0;
+-  const sound=(name,options)=>window.tarixSound?.play(name,options);
++  let viewer,inView=!('IntersectionObserver'in window),suspended=false,mode='animate',currentClip='',selected='',gesture=null;
++  let pending=null,job=0,bounds=null,stageSpan=null,orbitDrag=false,pinX='',pinY='',paintCount=0;
++  const sliders=new Map(), sound=(name,options)=>window.tarixSound?.play(name,options);
+   const label=n=>{
+     if(!n)return '';
+-    const parts=n.split('.'), names={Head:'Head',Hat:'Hat',Torso:'Body',Shoulder:'upper arm',Elbow:'forearm',Hand:'hand',Hip:'thigh',Knee:'shin',Foot:'foot'};
++    const parts=n.split('.'), names={Head:'Head',Hat:'Hat',Torso:'Torso',Shoulder:'shoulder',Elbow:'elbow',Hand:'wrist',Hip:'hip',Knee:'knee',Foot:'ankle'};
+     return parts[1]?((parts[1]==='L'?'Left':'Right')+' '+(names[parts[0]]||parts[0])):names[n]||n;
+   };
+-  const announce=t=>{if(status.textContent!==t)status.textContent=t;};
++  const announce=text=>{if(status.textContent!==text)status.textContent=text;};
++  const invalidate=()=>{bounds=null;stageSpan=null;};
++  const getRect=()=>bounds ||= canvas.getBoundingClientRect();
++  function checkPosition(){
++    if(!viewer)return;
++    if(!stageSpan){
++      const r=surface.getBoundingClientRect(),y=scrollY;
++      stageSpan=[r.top+y,r.bottom+y,r.height];
++    }
++    const viewport=window.visualViewport,y=viewport?.pageTop??scrollY,h=viewport?.height??innerHeight;
++    const overlap=Math.min(y+h,stageSpan[1])-Math.max(y,stageSpan[0]);
++    const show=stageSpan[2]>0&&overlap>=Math.min(22,stageSpan[2]*.065);
++    if(show!==inView){inView=show;syncViewer();}
++  }
++  function layoutChanged(){invalidate();checkPosition();}
++  addEventListener('scroll',()=>{bounds=null;checkPosition();},{passive:true});
++  addEventListener('resize',layoutChanged,{passive:true});
++  window.visualViewport?.addEventListener('resize',layoutChanged,{passive:true});
++  document.addEventListener('portfolio:layout',layoutChanged);
++  if('ResizeObserver'in window)new ResizeObserver(layoutChanged).observe(surface);
+   function markClip(name=''){
+-    currentClip=name;stage.dataset.clip=name;
++    currentClip=name;if(qa)stage.dataset.clip=name;
+     for(const c of clips)c.setAttribute('aria-pressed',String(c.dataset.clip===name));
+   }
+-  function allowPlayback(){
+-    return !document.querySelector('#motion-toggle[aria-pressed="true"]:not(:disabled)');
+-  }
++  function allowPlayback(){return !document.querySelector('#motion-toggle[aria-pressed="true"]:not(:disabled)');}
+   function syncViewer(){
+     if(!viewer)return;
+-    viewer.setVisible(inView&&!document.hidden&&!document.documentElement.classList.contains('screening'));
+-    viewer.setPlaybackAllowed(allowPlayback(),allowPlayback()&&!quiet.matches);
++    const visible=inView&&!suspended&&!document.hidden&&!document.documentElement.classList.contains('screening');
++    if(!visible)clearPointer();
++    const allowed=allowPlayback();
++    viewer.setVisible(visible);viewer.setPlaybackAllowed(allowed,allowed&&!quiet.matches);
+   }
+-  if('IntersectionObserver'in window)new IntersectionObserver(([e])=>{
+-    inView=e.isIntersecting;syncViewer();
+-  },{threshold:.05}).observe(surface);
++  // Intersection events help with layout changes and embed visibility.
++  // The cached document range stops drawing on a chapter jump immediately,
++  // even if the browser postpones an IntersectionObserver notification.
++  if('IntersectionObserver'in window)new IntersectionObserver(()=>layoutChanged(),{threshold:[0,.06,.2]}).observe(surface);
+   motion?.onChange(syncViewer);quiet.addEventListener('change',syncViewer);
+   document.addEventListener('visibilitychange',syncViewer);
++  addEventListener('pagehide',e=>{suspended=true;clearPointer();syncViewer();if(!e.persisted)viewer?.dispose();});
++  addEventListener('pageshow',()=>{suspended=false;layoutChanged();syncViewer();});
+   function fallback(message,retry){
+     const focus=stage.contains(document.activeElement);
+-    viewer?.dispose();viewer=null;stage.dataset.state='fallback';markClip();
+-    canvas.hidden=orbit.hidden=controls.hidden=true;poster.hidden=false;stillsBox.hidden=false;
++    clearPointer();viewer?.dispose();viewer=null;stage.dataset.state='fallback';markClip();
++    canvas.hidden=orbit.hidden=controls.hidden=true;poster.hidden=false;stills.hidden=false;
+     activate.hidden=!retry;open.disabled=false;openLabel.textContent=' Try the 3D stage again';
+     open.removeAttribute('aria-busy');announce(message);
+     if(!retry&&focus)$('[data-view=front]').focus({preventScroll:true});
+@@ -52,68 +75,82 @@ function mountStage(stage){
+   open.addEventListener('click',async()=>{
+     if(open.disabled||viewer)return;
+     stage.dataset.state='loading';open.disabled=true;open.setAttribute('aria-busy','true');
+-    openLabel.textContent=' Preparing the stage…';
+-    announce('Loading Marcel’s model and animations.');
++    openLabel.textContent=' Preparing the stage…';announce('Loading Marcel’s model and animations.');
+     try{
+-      const mod=await import('./assets/marcel/stage-viewer.js?v=11');
++      const [mod,poses]=await Promise.all([import('./assets/marcel/stage-viewer.js?v=12'),import('./assets/marcel/pose-rig.js')]);
+       viewer=await mod.createViewer({
+         canvas,surface,
+-        light:touch.matches||navigator.connection?.saveData||['2g','slow-2g'].includes(navigator.connection?.effectiveType)||navigator.deviceMemory<=4,
++        light:lightClient.matches||navigator.connection?.saveData||['2g','slow-2g'].includes(navigator.connection?.effectiveType),
+         scheduleFrame:queue,cancelFrame:cancel,
+         onZoom:z=>{zoomIn.disabled=!z.canZoomIn;zoomOut.disabled=!z.canZoomOut;},
+-        onFinished:name=>{if(currentClip===name){markClip();announce('Marcel is back in his neutral pose.');}},
++        onFinished:name=>{if(currentClip===name){markClip();announce(viewer.hasPose()?'Marcel is back in your pose.':'Marcel is back in his neutral pose.');}},
+         onFootstep:()=>sound('marchStep',{group:'marcel-step',gain:.60}),
+-        onClock:qa ? (t,d)=>{stage.dataset.clock=t.toFixed(2)+' / '+d.toFixed(2);} : undefined,
+-        onGaze:qa ? a=>{stage.dataset.gaze=a.map(v=>v.toFixed(1)).join(',');} : undefined,
+-        onVisibility:qa ? b=>{stage.dataset.inView=String(b);} : undefined,
+-        onBlink:(side,amount)=>{
+-          if(qa)stage.dataset['blink'+side]=amount.toFixed(3);
+-        },
++        onPaint:()=>{showPin();if(qa)stage.dataset.renderFrames=String(++paintCount);},
++        onClock:qa?(t,d)=>{stage.dataset.clock=t.toFixed(2)+' / '+d.toFixed(2);}:undefined,
++        onGaze:qa?a=>{stage.dataset.gaze=a.map(v=>v.toFixed(1)).join(',');}:undefined,
++        onVisibility:qa?b=>{stage.dataset.inView=String(b);}:undefined,
++        onBlink:qa?(side,n)=>{stage.dataset['blink'+side]=n.toFixed(3);}:undefined,
+         onContextLoss:()=>fallback('The 3D view paused. Open it again or browse the stills.',true),
+       });
+       const refocus=document.activeElement===open;
+-      poster.hidden=activate.hidden=stillsBox.hidden=true;canvas.hidden=orbit.hidden=controls.hidden=false;
++      poster.hidden=activate.hidden=stills.hidden=true;canvas.hidden=orbit.hidden=controls.hidden=false;
+       open.disabled=false;open.removeAttribute('aria-busy');stage.dataset.state='ready';
+       stage.dataset.renderer=viewer.inputMode();sound('stageOpen',{group:'marcel-stage',gain:.87});
+-      setMode('rotate');viewer.resize();syncViewer();
++      buildPrecise(poses.limits);setMode('animate');layoutChanged();viewer.resize();syncViewer();
+       if(refocus&&inView)canvas.focus({preventScroll:true});
+     }catch(e){
+       const no3d=e?.name==='MarcelWebGLUnavailable';
+-      fallback(no3d?'3D is unavailable here. Browse the stills or watch the rig demo.'
+-        :'Marcel’s model couldn’t load. Try again, or browse the stills.',!no3d);
+-      if(qa) console.error('Marcel stage:',e);
++      fallback(no3d?'3D is unavailable here. Browse the stills or watch the rig demo.':
++        'Marcel’s model couldn’t load. Try again, or browse the stills.',!no3d);
++      if(qa)console.error('Marcel stage:',e);
+     }
+   });
+-  for(const b of $$('[data-view]')) b.addEventListener('click',()=>{
++  for(const b of $$('[data-view]'))b.addEventListener('click',()=>{
+     poster.src=new URL('./assets/marcel/marcel-'+b.dataset.view+'.webp',import.meta.url).href;
+     poster.alt=b.textContent.trim()+' view of Marcel, the wooden puppet from Playthings';
+     for(const x of $$('[data-view]'))x.setAttribute('aria-pressed',String(x===b));
+     announce(b.textContent.trim()+' view of Marcel.');
+   });
+-
+   function showPin(){
+-    const p=selected&&mode==='pose'&&viewer?.marker(selected);
+-    pin.hidden=!p;
+-    if(!p)return;
+-    pin.style.left=(p.x*100).toFixed(2)+'%';pin.style.top=(p.y*100).toFixed(2)+'%';
++    const p=selected&&mode==='pose'&&!orbitDrag&&viewer?.marker(selected);
++    pin.hidden=!p||p.x<0||p.x>1||p.y<0||p.y>1;
++    if(pin.hidden)return;
++    const x=(p.x*100).toFixed(2)+'%',y=(p.y*100).toFixed(2)+'%';
++    if(pinX!==x){pin.style.left=x;pinX=x;}
++    if(pinY!==y){pin.style.top=y;pinY=y;}
+   }
+   function select(n){
+     selected=n||'';picked.textContent=selected?label(selected):'';
+-    if(selected)joint.value=selected;
++    if(selected&&[...joint.options].some(o=>o.value===selected))joint.value=selected;
+     if(qa){stage.dataset.joint=selected;if(!selected)delete stage.dataset.angles;}
+     showPin();
+   }
++  function setOrbit(on){
++    orbitDrag=on;stage.toggleAttribute('data-orbit-drag',on);
++    orbitMode.setAttribute('aria-pressed',String(on));
++    if(mode==='pose')announce(on?'Drag the stage to orbit. Select Orbit drag again to grab a joint.':'Grab a part to pose it. Tap either eye to wink.');
++    showPin();
++  }
++  orbitMode.addEventListener('click',()=>{clearPointer();setOrbit(!orbitDrag);});
+   function setMode(next){
+     if(!viewer)return;
++    clearPointer();viewer.leave();
+     if(mode==='animate'&&next!=='animate'){viewer.hold();markClip();window.tarixSound?.stop('marcel-step');}
+     mode=next;stage.dataset.mode=mode;
+-    for(const x of modes)x.setAttribute('aria-pressed',String(x.dataset.mode===mode));
+-    clipList.hidden=mode!=='animate';poseHelp.hidden=mode!=='pose';showPin();
+-    if(mode==='pose')announce('Drag a part to pose it. Tap either eye for a wink.');
+-    if(mode==='animate')announce('Pick a performance. Marcel returns to neutral at the end.');
+-    if(mode==='rotate')announce('Drag to turn Marcel. Tap either eye for a wink.');
++    for(const b of tabs){const on=b.dataset.mode===next;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;}
++    clipList.hidden=mode!=='animate';poseHelp.hidden=mode!=='pose';precise.hidden=mode!=='precise';orbitMode.hidden=mode!=='pose';
++    setOrbit(false);
++    if(mode==='animate')announce('Choose a performance, or drag the stage to orbit.');
++    if(mode==='precise'){syncSliders();announce('Choose a body part and adjust its angles. Your Free Pose carries over.');}
+   }
+-  for(const b of modes)b.addEventListener('click',()=>setMode(b.dataset.mode));
++  for(const b of tabs)b.addEventListener('click',()=>setMode(b.dataset.mode));
++  $('[data-marcel-modes]').addEventListener('keydown',e=>{
++    const index=tabs.indexOf(e.target);
++    if(index<0||!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
++    e.preventDefault();
++    const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(index+(e.key==='ArrowLeft'?-1:1)+tabs.length)%tabs.length;
++    tabs[next].click();tabs[next].focus({preventScroll:true});
++  });
+   for(const b of clips)b.addEventListener('click',()=>{
+     if(!viewer||mode!=='animate')return;
+     viewer.play(b.dataset.clip);markClip(b.dataset.clip);select('');
+@@ -122,104 +159,182 @@ function mountStage(stage){
+   joint.addEventListener('change',()=>select(joint.value));
+   $('[data-marcel-reset]').addEventListener('click',()=>{
+     if(!viewer)return;
+-    viewer.neutral();viewer.resetCamera();markClip();select('');window.tarixSound?.stop('marcel-step');
+-    announce('Marcel and the camera are back to neutral.');
++    clearPointer();viewer.reset();viewer.resetCamera();markClip();select('');syncSliders();
++    window.tarixSound?.stop('marcel-step');announce('Marcel and the camera are back to neutral.');
+   });
+   function turn(action){
+     if(!viewer)return false;
+-    if(action==='in'||action==='out')viewer.zoomBy(action==='in'?.09:-.09);
++    if(action==='in'||action==='out')viewer.zoomBy(action==='in'?.10:-.10);
+     else{
+-      const delta={left:[-.17,0],right:[.17,0],up:[0,.09],down:[0,-.09]}[action];
+-      if(!delta)return false;
+-      viewer.turn(...delta);
++      const angles={left:[-.17,0],right:[.17,0],up:[0,.10],down:[0,-.10]}[action];
++      if(!angles)return false;viewer.leave();viewer.turn(...angles);
+     }
+     showPin();return true;
+   }
+   const wink=side=>{
+-    if(!viewer)return;
+-    viewer.blink(side);
++    if(!viewer)return;viewer.blink(side);
+     if(qa)stage.dataset.wink=side;
+     announce((side==='L'?'Left':'Right')+' eye wink.');
+   };
+-  function keyboardMove(event){
+-    if(event.ctrlKey||event.metaKey||event.altKey||!viewer)return;
+-    if(event.key==='1'||event.key==='2'){event.preventDefault();wink(event.key==='1'?'L':'R');return;}
++  function storeQA(name,a){
++    if(qa){
++      if(name&&a){stage.dataset.joint=name;stage.dataset.angles=a.map(v=>v.toFixed(1)).join(',');}
++      stage.dataset.pose=JSON.stringify(viewer.snapshot());
++    }
++  }
++  function syncSliders(name){
++    if(!viewer)return;
++    const parts=name?[name]:[...sliders.keys()];
++    for(const n of parts){
++      const a=viewer.get(n);
++      for(const field of sliders.get(n)||[]){
++        const value=String(Math.round(a[field.axis]*field.sign));
++        if(field.input.value!==value)field.input.value=value;
++        if(field.output.textContent!==value+'°')field.output.textContent=value+'°';
++      }
++    }
++    storeQA();
++  }
++  function announcePose(name,a){
++    if(!a)return;
++    syncSliders(name);storeQA(name,a);
++  }
++  function keyboardMove(e){
++    if(e.ctrlKey||e.metaKey||e.altKey||!viewer)return;
++    if(e.key==='1'||e.key==='2'){e.preventDefault();wink(e.key==='1'?'L':'R');return;}
+     const directions={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down','+':'in','=':'in','-':'out'};
+-    const d=directions[event.key];
+-    if(!d)return;
+-    if(mode==='pose'&&['left','right','up','down'].includes(d)){
+-      const n=selected||joint.value,start=viewer.grab(n);
++    const dir=directions[e.key];if(!dir)return;
++    if(mode==='pose'&&!orbitDrag&&['left','right','up','down'].includes(dir)){
++      const n=selected||joint.value,rect=getRect(),at=viewer.marker(n);
++      const start=at&&viewer.grab(n,rect,rect.left+at.x*rect.width,rect.top+at.y*rect.height);
+       if(start){
+-        event.preventDefault();
+-        viewer.dragJoint(n,start,d==='left'?-12:d==='right'?12:0,d==='up'?-12:d==='down'?12:0);
+-        select(n);
++        e.preventDefault();select(n);
++        announcePose(n,viewer.drag(start,dir==='left'?-14:dir==='right'?14:0,dir==='up'?-14:dir==='down'?14:0));
+       }
+-    }else if(turn(d))event.preventDefault();
++    }else if(turn(dir))e.preventDefault();
+   }
+   for(const b of $$('[data-orbit]'))b.addEventListener('click',()=>turn(b.dataset.orbit));
+   canvas.addEventListener('keydown',keyboardMove);
+   poseHelp.addEventListener('keydown',e=>{if(e.target!==joint)keyboardMove(e);});
+   $('[data-marcel-keypose]').addEventListener('click',()=>{select(joint.value);canvas.focus({preventScroll:true});});
+-  canvas.addEventListener('wheel',event=>{
+-    if(!viewer||document.activeElement!==canvas||event.ctrlKey||!event.deltaY)return;
+-    event.preventDefault();viewer.zoomBy(Math.sign(event.deltaY)*-.075);showPin();
++  canvas.addEventListener('wheel',e=>{
++    if(!viewer||document.activeElement!==canvas||e.ctrlKey||!e.deltaY)return;
++    e.preventDefault();viewer.zoomBy(Math.sign(e.deltaY)*-.075);showPin();
+   },{passive:false});
++  function clearPointer(){
++    if(job)cancel(job);job=0;pending=null;
++    if(gesture){
++      const id=gesture.id;gesture=null;
++      if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
++    }
++    if(canvas.dataset.grab)delete canvas.dataset.grab;
++    canvas.classList.remove('is-dragging');viewer?.setEngaged(false);
++  }
+   canvas.addEventListener('pointerdown',e=>{
+     if(!viewer||e.button!==0||!e.isPrimary)return;
+-    const rect=canvas.getBoundingClientRect(), n=viewer.pick(e.clientX,e.clientY,rect);
+-    const isEye=n?.startsWith('Eye.'),part=mode==='pose'&&!isEye?n:null;
++    const rect=getRect(), hit=viewer.pick(e.clientX,e.clientY,rect,e.pointerType==='touch');
++    const eye=hit?.name.startsWith('Eye.')?hit.name.slice(-1):null;
++    const orbitActive=mode!=='pose'||orbitDrag||e.altKey;
++    const part=!orbitActive&&hit?(eye?'Head':hit.name):null;
++    const start=part&&viewer.grab(part,rect,e.clientX,e.clientY,hit.world);
++    if(!start&&!eye&&!orbitActive)return;
+     gesture={id:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,rect,
+-      touch:e.pointerType==='touch',eye:isEye?n.slice(-1):null,part,start:part&&viewer.grab(part),moving:false,cancelled:false};
+-    canvas.setPointerCapture(e.pointerId);
+-    if(gesture.start)select(part);
++      touch:e.pointerType==='touch',eye,part,start,orbit:orbitActive,moving:false,cancelled:false};
++    try{canvas.setPointerCapture(e.pointerId);}
++    catch(_){gesture=null;return;}
++    if(start&&!eye)select(part);
+   });
+   function task(){
+-    job=0;
+-    const e=pending;pending=null;
++    job=0;const e=pending;pending=null;
+     if(!e||!viewer)return;
+     if(!gesture){
+       if(e.type==='mouse'){
+-        viewer.look(e.x,e.y,canvas.getBoundingClientRect());
++        const rect=getRect();
++        viewer.look(e.x,e.y,rect);
++        if(mode==='pose'&&!orbitDrag){
++          const hit=viewer.pick(e.x,e.y,rect)?.name;
++          if(hit){if(canvas.dataset.grab!==hit)canvas.dataset.grab=hit;}
++          else if(canvas.dataset.grab)delete canvas.dataset.grab;
++        }
+       }
+       return;
+     }
+     if(e.id!==gesture.id||gesture.cancelled)return;
+-    const g=gesture, dx=e.x-g.x, dy=e.y-g.y;
++    const g=gesture,dx=e.x-g.x,dy=e.y-g.y;
+     if(!g.moving){
+-      if(g.touch&&!g.start&&Math.abs(dy)>8&&Math.abs(dy)>Math.abs(dx)){g.cancelled=true;return;}
+-      if(g.eye&&Math.hypot(dx,dy)<6)return;
+-      if(Math.hypot(dx,dy)<4)return;
+-      if(mode==='pose'&&!g.start){g.cancelled=true;return;}
+-      g.moving=true;canvas.classList.add('is-dragging');
+-      if(g.start)sound('woodJoint',{group:'marcel-joint',gain:.52,pan:g.part.endsWith('.L')?.20:g.part.endsWith('.R')?-.20:0});
++      if(g.touch&&g.orbit&&Math.abs(dy)>8&&Math.abs(dy)>Math.abs(dx)){g.cancelled=true;return;}
++      if(Math.hypot(dx,dy)<(g.eye?(g.touch?9:7):4))return;
++      g.moving=true;canvas.classList.add('is-dragging');viewer.setEngaged(true);
++      if(g.start){select(g.part);sound('woodJoint',{group:'marcel-joint',gain:.52,pan:g.part.endsWith('.L')?.20:g.part.endsWith('.R')?-.20:0});}
+     }
+-    if(g.start){
+-      const a=viewer.dragJoint(g.part,g.start,dx,dy);
+-      if(qa&&a)stage.dataset.angles=a.map(v=>v.toFixed(1)).join(',');
+-      showPin();
+-    }else viewer.turn(-(e.x-g.lastX)*.009,g.touch?0:(e.y-g.lastY)*.006);
++    if(g.start)announcePose(g.part,viewer.drag(g.start,dx,dy));
++    else if(g.orbit)viewer.turn(-(e.x-g.lastX)*.008,g.touch?0:(e.y-g.lastY)*.006);
+     g.lastX=e.x;g.lastY=e.y;
+   }
+   canvas.addEventListener('pointermove',e=>{
+     if(!viewer||(!gesture&&e.pointerType!=='mouse'))return;
+-    pending={x:e.clientX,y:e.clientY,type:e.pointerType,id:e.pointerId};
+-    if(!job)job=queue(task);
++    const p=e.getCoalescedEvents?.().at(-1)||e;
++    pending={x:p.clientX,y:p.clientY,type:e.pointerType,id:e.pointerId};
++    if(!job)job=inputQueue(task);
+   },{passive:true});
+   function finish(e){
+     if(gesture?.id!==e.pointerId)return;
++    const g=gesture;
+     if(job){cancel(job);job=0;}
+-    if(pending)task();
+-    const g=gesture;gesture=null;
+-    canvas.classList.remove('is-dragging');
+-    if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);
++    if(e.type==='pointerup'){pending={x:e.clientX,y:e.clientY,type:e.pointerType,id:e.pointerId};task();}
++    clearPointer();
+     if(e.type!=='pointerup'||g.cancelled)return;
+-    if(g.eye&&!g.moving)wink(g.eye);
+-    else if(g.moving&&g.part)announce(label(g.part)+' positioned.');
++    if(g.eye&&!g.moving){wink(g.eye);return;}
++    if(g.moving&&g.part)announce(label(g.part)+' positioned.');
++    else if(g.touch&&!g.moving)viewer.look(e.clientX,e.clientY,g.rect,true);
+   }
+   for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,finish);
+-  canvas.addEventListener('pointerleave',()=>{
+-    if(!gesture){
+-      pending=null;if(job)cancel(job);job=0;viewer?.leave();
++  canvas.addEventListener('pointerleave',()=>{if(!gesture){clearPointer();viewer?.leave();}});
++  addEventListener('blur',()=>{clearPointer();viewer?.leave();});
++
++  function buildPrecise(limits){
++    const out=$('[data-pose-groups]');
++    const config=[
++      ['Head & hat', [['Head',0,'Tilt up / down'],['Head',1,'Turn left / right'],['Head',2,'Side tilt'],['Hat',0,'Tip the hat']]],
++      ['Left arm', [['Shoulder.L',0,'Forward / back'],['Shoulder.L',2,'Lift to the side'],['Shoulder.L',1,'Shoulder twist'],['Elbow.L',0,'Bend elbow',-1],['Hand.L',0,'Bend wrist'],['Hand.L',1,'Turn wrist'],['Hand.L',2,'Tilt wrist']]],
++      ['Right arm', [['Shoulder.R',0,'Forward / back'],['Shoulder.R',2,'Lift to the side',-1],['Shoulder.R',1,'Shoulder twist'],['Elbow.R',0,'Bend elbow',-1],['Hand.R',0,'Bend wrist'],['Hand.R',1,'Turn wrist'],['Hand.R',2,'Tilt wrist']]],
++      ['Torso', [['Torso',0,'Lean forward / back'],['Torso',1,'Turn torso'],['Torso',2,'Side lean']]],
++      ['Left leg', [['Hip.L',0,'Swing hip'],['Hip.L',2,'Lift to the side'],['Hip.L',1,'Turn hip'],['Knee.L',0,'Bend knee'],['Foot.L',0,'Flex ankle'],['Foot.L',1,'Turn ankle'],['Foot.L',2,'Tilt ankle']]],
++      ['Right leg', [['Hip.R',0,'Swing hip'],['Hip.R',2,'Lift to the side',-1],['Hip.R',1,'Turn hip'],['Knee.R',0,'Bend knee'],['Foot.R',0,'Flex ankle'],['Foot.R',1,'Turn ankle'],['Foot.R',2,'Tilt ankle']]],
++    ];
++    sliders.clear();out.replaceChildren();
++    for(const [i,[group,rows]] of config.entries()){
++      const card=document.createElement('details'), heading=document.createElement('summary');
++      heading.textContent=group;card.append(heading);card.open=i===0;
++      const joints=new Set();
++      for(const [name,axis,text,sign=1] of rows){
++        const [a,b]=limits[name][axis];
++        if(a===b)continue;
++        const row=document.createElement('label');row.className='marcel-pose-row';
++        const title=document.createElement('span');title.textContent=text;
++        const input=document.createElement('input'),output=document.createElement('output');
++        input.type='range';input.min=String(Math.min(a*sign,b*sign));input.max=String(Math.max(a*sign,b*sign));input.step='1';input.value='0';
++        input.id='marcel-'+name.replace('.','-').toLowerCase()+'-'+axis;
++        input.dataset.poseJoint=name;input.dataset.poseAxis=String(axis);
++        input.setAttribute('aria-label',group+' · '+text);
++        output.setAttribute('for',input.id);output.textContent='0°';output.setAttribute('aria-hidden','true');
++        input.addEventListener('input',()=>{
++          if(!viewer)return;const angles=viewer.get(name);angles[axis]=Number(input.value)*sign;
++          announcePose(name,viewer.setPose(name,angles));
++        });
++        input.addEventListener('change',()=>sound('woodJoint',{group:'marcel-joint',gain:.37}));
++        row.append(title,input,output);card.append(row);joints.add(name);
++        if(!sliders.has(name))sliders.set(name,[]);
++        sliders.get(name).push({input,output,axis,sign});
++      }
++      const resets=document.createElement('div');resets.className='marcel-pose-resets';
++      for(const j of joints){
++        const b=document.createElement('button');b.type='button';b.textContent='Reset '+label(j).toLowerCase();
++        b.addEventListener('click',()=>{if(viewer)announcePose(j,viewer.setPose(j,[0,0,0]));});
++        resets.append(b);
++      }
++      card.append(resets);out.append(card);
+     }
+-  });
++    syncSliders();
++  }
+ }
+diff --git a/scripts/package-v12.py b/scripts/package-v12.py
+new file mode 100644
+index 0000000..950443e
+--- /dev/null
++++ b/scripts/package-v12.py
+@@ -0,0 +1,88 @@
++"""Build a deploy-root ZIP backed by an exact approved V11 release."""
++import argparse
++from hashlib import file_digest
++import json
++from pathlib import Path
++import re
++import subprocess
++from tempfile import TemporaryDirectory
++from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
++
++VERSION_11='460098ad27cce4f67ba1fa02eaa0d0e9fd52465b'
++V11_ZIP='6d560791d1eeff6a0ef132a12c2c1aa3cbe03f8ad04a52de92d224425c0f0dd6'
++EXTRAS={'graphics-quality.js','graphics-diagnostics.js','assets/marcel/pose-rig.js','v12.css'}
++CHANGED={'app.js','index.html','cinematic.js','marcel-stage.js',
++         'assets/marcel/canvas-renderer.js','assets/marcel/stage-viewer.js'}
++UNCOMPRESSED={'.mp4','.zip','.jpg','.png','.webp','.pdf'}
++
++def digest(path):
++    with path.open('rb') as src:
++        return file_digest(src,'sha256').hexdigest()
++
++def inline_json(page,id):
++    return json.loads(re.search(r'<script[^>]*\bid="'+re.escape(id)+r'"[^>]*>(.*?)</script>',page,re.S)[1])
++
++p=argparse.ArgumentParser()
++p.add_argument('v11_site',type=Path,help='Directory containing the approved V11 index.html and release.json')
++p.add_argument('output',type=Path)
++a=p.parse_args()
++root=Path(__file__).resolve().parent.parent
++input_path=a.v11_site.resolve()
++baseline=json.loads((input_path/'release.json').read_text())
++assert baseline['edition']=='V11' and baseline['source_commit_local']==VERSION_11
++assert len(baseline['original_media'])==8 and not (set(baseline['files'])&EXTRAS)
++files=sorted(set(baseline['files'])|EXTRAS)
++manifest={}
++for name in files:
++    f=root/name
++    assert f.is_file() and not f.is_symlink(),name
++    current=digest(f)
++    if name in baseline['files']:
++        approved=baseline['files'][name]
++        assert digest(input_path/name)==approved,f'Damaged baseline: {name}'
++        if name not in CHANGED:assert current==approved,f'Protected file changed: {name}'
++    manifest[name]=current
++for name,entry in baseline['original_media'].items():
++    assert manifest[name]==entry['sha256'],name
++
++html=(root/'index.html').read_text()
++previous=(input_path/'index.html').read_text()
++for id in ['project-data','photo-data','scrub-preview-data','v11-program-durations']:
++    assert inline_json(html,id)==inline_json(previous,id),id
++assert 'CYh5Zr_7LJ8' in html and '62NjcNQZDUY' not in html
++assert 'https://www.instagram.com/tarix.mov/' in html and 'tarix.sx' not in html
++assert all(key in html for key in ['graphics-quality','marcel-free-tab','marcel-precise-tab','data-geralt-portrait','data-v9-reel'])
++for name in ['assets/marcel/marcel.glb','assets/marcel/marcel-light.glb','assets/sounds/v11-foley.wav',
++             'assets/geralt.svg','assets/cursor-vector.svg']:
++    assert manifest[name]==baseline['files'][name],name
++
++commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
++assert subprocess.run(['git','diff','--quiet','HEAD','--',*CHANGED,*EXTRAS],cwd=root).returncode==0,'commit release source first'
++meta={'edition':'V12','kind':'Self-contained static deployment',
++      'source_commit_local':commit,'branch':'v12-performance-precision',
++      'approved_v11_commit':VERSION_11,'approved_v11_zip_sha256':V11_ZIP,
++      'original_media':baseline['original_media'],'marcel':baseline['marcel'],
++      'files':manifest}
++
++a.output.parent.mkdir(parents=True,exist_ok=True)
++temp=a.output.with_suffix('.tmp')
++with ZipFile(temp,'w',ZIP_DEFLATED,compresslevel=6) as z:
++    for name in files:
++        f=root/name
++        z.write(f,name,compress_type=ZIP_STORED if f.suffix.lower() in UNCOMPRESSED else ZIP_DEFLATED)
++    z.writestr('release.json',json.dumps(meta,ensure_ascii=False,indent=2)+'\n')
++with TemporaryDirectory(prefix='v12-extract-') as raw,ZipFile(temp) as z:
++    assert z.testzip() is None
++    assert set(z.namelist())==set(files)|{'release.json'} and len(z.namelist())==len(files)+1
++    z.extractall(raw)
++    extract=Path(raw)
++    assert (extract/'index.html').is_file() and (extract/'assets').is_dir() and (extract/'_headers').is_file()
++    for name,sha in manifest.items():
++        assert digest(extract/name)==sha,f'Extracted bytes do not match: {name}'
++    assert json.loads((extract/'release.json').read_text())==meta
++temp.replace(a.output)
++review={'archive':a.output.name,'members':len(files)+1,'bytes':a.output.stat().st_size,
++        'sha256':digest(a.output),'source_commit':commit,'original_native_mp4s':8,
++        'crc':'pass','separate_extraction':'byte-for-byte','distinct_protected_files':len(files)-len(CHANGED)-len(EXTRAS)}
++a.output.with_suffix('.verification.json').write_text(json.dumps(review,indent=2)+'\n')
++print(json.dumps(review,indent=2))
+diff --git a/v12.css b/v12.css
+new file mode 100644
+index 0000000..2efd19a
+--- /dev/null
++++ b/v12.css
+@@ -0,0 +1,74 @@
++/* V12 controls; the portfolio's existing palette, media and chapter layout remain. */
++.graphics-settings {
++  display: grid; grid-template-columns: minmax(0,1fr) minmax(10rem,1fr);
++  align-items: center; gap: .55rem .85rem;
++  margin-block: 1rem; padding: 1rem; border: 1px solid #d5aa7640;
++  background: #251c2c;
++}
++.graphics-settings label { color:#f2debc; font-weight: 650; font-size:.92rem; }
++.graphics-settings select {
++  width:100%; min-width:0; min-height:44px; padding:.45em .55em;
++  color:#fae7c8; background:#302437; border:1px solid #e4bf867a; color-scheme:dark;
++  border-radius:2px; font:inherit;
++}
++.graphics-settings small { grid-column:1/-1; color:#cbbcca; }
++.graphics-diagnostics {
++  position:fixed; z-index:950; bottom:max(1rem,env(safe-area-inset-bottom)); left:1rem;
++  max-width:calc(100vw - 2rem); color:#f4e5d6; background:#1e1927; border:1px solid #d8b679;
++  box-shadow:0 .45rem 1.5rem #08040f7a; font: .81rem/1.5 var(--sans);
++}
++.graphics-diagnostics summary { padding:.65rem .8rem; cursor:pointer; color:#edcb8f; }
++.graphics-diagnostics > div { width:min(24rem,calc(100vw - 2.2rem)); padding:0 .8rem .8rem; }
++.graphics-diagnostics p { margin:.25rem 0; }
++.graphics-diagnostics pre { max-height:34vh; overflow:auto; white-space:pre-wrap; word-break:break-word; font:.74rem/1.5 var(--mono); }
++.graphics-diagnostics button { color:#201627;background:#edcb8f; padding:.55rem .66rem;border:0;border-radius:2px; }
++.graphics-diagnostics small { margin-inline-start:.5rem; }
++@media(max-width:420px){.graphics-settings{grid-template-columns:1fr;}}
++
++.marcel-stage-actions { display:flex; align-items:center; flex-wrap:wrap; gap:7px 14px; }
++.marcel-modes .marcel-chip { white-space:nowrap; }
++.marcel-modes .marcel-chip[aria-selected="true"] { border-color:#efcd94; background:#efcd94; color:#231922; }
++.marcel-view .marcel-orbit-actions { --orbit-size:34px; grid-template-columns:repeat(2,var(--orbit-size)); }
++.marcel-view .marcel-orbit-actions button { width:var(--orbit-size); height:var(--orbit-size); }
++[data-marcel-stage][data-mode="pose"] .marcel-canvas { cursor:default; }
++[data-marcel-stage][data-mode="pose"] .marcel-canvas[data-grab] { cursor:grab; }
++[data-marcel-stage] .marcel-canvas.is-dragging { cursor:grabbing; }
++[data-marcel-stage][data-orbit-drag] .marcel-canvas { cursor:grab; touch-action:pan-y; }
++[data-marcel-stage] .marcel-canvas[data-grab^="Eye"] { cursor:pointer; }
++.marcel-precise { color:var(--marcel-paper); color-scheme:dark; }
++.marcel-precise-note {
++  display:flex; align-items:baseline; gap:.4rem 1rem; flex-wrap:wrap;
++  padding:.8rem 0 .65rem; border-top:1px solid var(--marcel-rule);
++}
++.marcel-precise-note span { color:var(--marcel-gold); font: .74rem var(--mono); letter-spacing:.11em; }
++.marcel-precise-note p { margin:0; color:var(--marcel-text); font-size:.84rem; }
++.marcel-pose-groups { display:grid; gap:5px; max-height:min(410px,54vh); overflow:auto; padding:3px 5px 4px 3px; }
++.marcel-pose-groups details { background:#241d2a; border:1px solid #cfa6753d; border-radius:2px; }
++.marcel-pose-groups summary {
++  cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px;
++  min-height:44px; padding:.65rem .8rem; list-style:none; color:#f2d9af;
++  font: 600 .81rem var(--sans);
++}
++.marcel-pose-groups summary::-webkit-details-marker { display:none; }
++.marcel-pose-groups summary::after { content:'+'; color:var(--marcel-gold); font: .9rem var(--mono); }
++.marcel-pose-groups details[open] summary::after { content:'−'; }
++.marcel-pose-row {
++  display:grid; grid-template-columns:minmax(0,1fr) minmax(6em,1.2fr) minmax(3.3em,auto);
++  align-items:center; gap:.7rem; min-height:42px; padding:.3rem .8rem;
++  border-top:1px solid #b59ab126; font-size:.82rem;
++}
++.marcel-pose-row input { width:100%; min-height:33px; min-width:0; margin:0; accent-color:#e7c38f; }
++.marcel-pose-row output { color:#f0d09b; font: .78rem var(--mono); text-align:right; }
++.marcel-pose-resets { display:flex; flex-wrap:wrap; gap:.35rem .9rem; padding:.2rem .8rem; }
++.marcel-pose-resets button { background:none; border:0; min-height:37px; color:#e1c7aa; padding:0; text-decoration:underline; text-underline-offset:.24em; font-size:.77rem; }
++@media(max-width:560px), (pointer:coarse){
++  .marcel-view .marcel-orbit-actions { --orbit-size:44px; }
++  .marcel-pose-groups { max-height:none; overflow:visible; }
++  .marcel-pose-resets button,.marcel-pose-row input { min-height:44px; }
++}
++@media(max-width:450px){
++  .marcel-control-bar { align-items:stretch; }
++  .marcel-modes { flex:1 0 100%; }
++  .marcel-stage-actions { width:100%; justify-content:flex-end; }
++  .marcel-pose-row { grid-template-columns:minmax(0,1.2fr) minmax(5.1em,1.25fr) 3em; gap:.46rem; padding-inline:.6rem; }
++}
